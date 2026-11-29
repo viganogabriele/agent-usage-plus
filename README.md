@@ -3,8 +3,8 @@
 ![AI Agent Usage Plus](preview.png)
 
 <p align="center">
-  <img src="preview-full.png" alt="Usage panel with session, weekly, model and history breakdowns" width="49%">
-  <img src="preview-providers.png" alt="Provider configuration and bar preview" width="49%">
+  <img src="preview-full.png" alt="The panel's Usage, Activity and Cost views" width="49%">
+  <img src="preview-providers.png" alt="Settings: providers, accounts and alerts" width="49%">
 </p>
 
 Native Omarchy bar widget for AI coding usage, limits, balances, pace, costs
@@ -15,10 +15,10 @@ The panel opens on a dashboard: Session and Weekly rings with each window's
 reset as a countdown and a clock time, whether you are ahead of or behind the
 window's clock and when you would run out at this rate, and one sentence on
 what that means. Below it, four views: **Usage** (today's tokens against your
-7-day average, streak, other limits, accounts), **Activity** (calendar
-heatmap and token trend), **Models** (token mix and cache hit share,
-per-model use) and **Cost** (API-rate equivalent and every provider side by
-side).
+7-day average, streak, free resets you can redeem, other limits, accounts),
+**Activity** (calendar heatmap and token trend), **Models** (token mix and
+cache hit share, per-model use) and **Cost** (API-rate equivalent by day and
+by model, and every provider side by side).
 
 Forked from the MIT-licensed `omarchy.agents` widget bundled with Omarchy and
 expanded into a standalone plugin.
@@ -70,7 +70,7 @@ Critical. The widget can optionally express quota as available instead of used;
 percentages, meters, warning controls, and alerts switch together while keeping
 the same underlying trigger points.
 
-![Available quota mode in Settings](preview-available.png)
+![Used and available quota side by side](preview-available.png)
 
 ## Multi-device sync
 
