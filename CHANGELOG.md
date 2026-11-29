@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-11-30
+
+### Added
+
+- A "Next resets" card in the Usage view lists the upcoming resets of every
+  provider on one clock, soonest first: window, quota used, countdown, and
+  the exact time on hover. A window on course to run out before its reset is
+  called out in amber. The card shows when at least two providers report a
+  reset; clicking a row opens that provider (#47).
+
 ### Changed
 
 - README and marketplace previews show the 2.4.0 dashboard: the overview
