@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Changed
+
+- README and marketplace previews show the 2.4.0 dashboard: the overview
+  rings, the Usage, Activity and Cost views, the Settings tabs, and used
+  versus available quota.
+
 ## [2.4.0] - 2026-11-29
 
 ### Added
