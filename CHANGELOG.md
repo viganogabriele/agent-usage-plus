@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-11-29
+
 ### Added
 
 - Redesigned panel dashboard (the bar is unchanged, pixel for pixel):

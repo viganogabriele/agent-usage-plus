@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.viganogabriele.agent-usage-plus",
   "name": "AI Agent Usage Plus",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "author": "Gabriele Vigano",
   "license": "MIT",
   "description": "Live AI coding-subscription usage, limits, API-rate estimates, and token history in a native Omarchy bar panel.",
