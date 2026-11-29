@@ -139,6 +139,18 @@ Panel {
     return true
   })
   readonly property var detailModels: expanded ? modelUsageRows(provider) : []
+  // Every provider's next resets on one clock (issue #47). Only built while
+  // the Usage view is showing; the card itself needs two providers or it
+  // would just repeat the rings above it.
+  readonly property var resetTimelineRows: viewTab === "usage" && !settingsOpen
+    ? Insights.resetTimeline(providers.map(function(p) {
+        return {
+          providerId: p.providerId,
+          providerName: p.providerName,
+          windows: root.limitWindows(p),
+          measuredAtMs: String(p.updatedAt || "") !== "" ? Date.parse(String(p.updatedAt)) : undefined
+        }
+      }), nowMs) : []
   readonly property var headline: bindingWindow(provider)
   readonly property var balance: provider ? (provider.balance || null) : null
   // Optional, collector-reported "what this would cost at published API
@@ -2523,6 +2535,135 @@ Panel {
             }
           }
 
+          // Upcoming resets across every provider, soonest first: which
+          // allowance comes back next, and which will run out before it does.
+          BorderSurface {
+            id: resetTimelineCard
+            readonly property var rows: root.resetTimelineRows
+            readonly property int providerCount: {
+              var ids = {}
+              for (var i = 0; i < rows.length; i++) ids[rows[i].providerId] = true
+              return Object.keys(ids).length
+            }
+            opacity: root.viewFade
+            visible: root.viewTab === "usage" && !root.settingsOpen && providerCount >= 2
+            width: parent.width
+            implicitHeight: resetTimelineContent.implicitHeight + Style.space(28)
+            color: root.alpha(root.foreground, 0.035)
+            borderSpec: Border.flat(root.alpha(root.foreground, 0.12), 1)
+            radius: root.cardRadius
+
+            Column {
+              id: resetTimelineContent
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              anchors.leftMargin: Style.space(14)
+              anchors.rightMargin: Style.space(14)
+              spacing: Style.space(10)
+
+              CardTitle {
+                width: parent.width
+                glyph: "󰔟"
+                text: "Next resets"
+                note: "all providers"
+              }
+
+              Repeater {
+                model: resetTimelineCard.rows.length
+
+                Column {
+                  id: resetRow
+                  required property int index
+                  readonly property var row: resetTimelineCard.rows[index] || ({})
+                  readonly property bool current: !!root.provider && root.provider.providerId === row.providerId
+                  readonly property var live: root.providerById(row.providerId)
+                  width: resetTimelineContent.width
+                  spacing: Style.space(2)
+
+                  Item {
+                    width: parent.width
+                    height: Math.max(resetRowName.implicitHeight, Style.space(16))
+
+                    ProviderMark {
+                      id: resetRowMark
+                      anchors.left: parent.left
+                      anchors.verticalCenter: parent.verticalCenter
+                      width: Style.space(16)
+                      height: width
+                      provider: resetRow.live || resetRow.row
+                    }
+
+                    Text {
+                      id: resetRowName
+                      anchors.left: resetRowMark.right
+                      anchors.leftMargin: Style.space(8)
+                      anchors.right: resetRowUsed.left
+                      anchors.rightMargin: Style.space(8)
+                      anchors.verticalCenter: parent.verticalCenter
+                      text: String(resetRow.row.providerName || "Provider") + " · " + String(resetRow.row.title || "Limit")
+                      textFormat: Text.PlainText
+                      elide: Text.ElideRight
+                      color: root.foreground
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.bodySmall
+                      font.bold: resetRow.current
+                    }
+
+                    Text {
+                      id: resetRowUsed
+                      anchors.right: resetRowWhen.left
+                      anchors.rightMargin: Style.space(10)
+                      anchors.verticalCenter: parent.verticalCenter
+                      visible: resetRow.row.used >= 0
+                      text: visible ? Format.formatPercent(resetRow.row.used, usage.showAvailablePercentage)
+                        + (usage.showAvailablePercentage ? " left" : " used") : ""
+                      color: root.severityForPercent(resetRow.row.used) === "ok" ? root.dim : root.colorForSeverity(root.severityForPercent(resetRow.row.used))
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.caption
+                    }
+
+                    Text {
+                      id: resetRowWhen
+                      anchors.right: parent.right
+                      anchors.verticalCenter: parent.verticalCenter
+                      text: "in " + root.formatDuration(resetRow.row.resetInMs)
+                      color: root.foreground
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.bodySmall
+                    }
+
+                    MouseArea {
+                      id: resetRowHover
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: root.selectedProviderId = resetRow.row.providerId
+                    }
+
+                    PanelToolTip {
+                      visible: resetRowHover.containsMouse
+                      text: "Resets " + root.formatResetMoment(resetRow.row.resetAtMs)
+                      fontFamily: root.fontFamily
+                    }
+                  }
+
+                  Text {
+                    visible: resetRow.row.runsOutFirst === true
+                    x: Style.space(24)
+                    width: parent.width - x
+                    text: visible ? "Runs out in " + root.formatDuration(resetRow.row.pace.runsOutInMs)
+                      + " at this pace, before it resets" : ""
+                    wrapMode: Text.WordWrap
+                    color: root.warnText
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.caption
+                  }
+                }
+              }
+            }
+          }
+
           BorderSurface {
             id: balanceSection
             opacity: root.viewFade
@@ -2792,7 +2933,7 @@ Panel {
             id: emptyViewCard
             opacity: root.viewFade
             readonly property bool viewEmpty: root.viewTab === "usage"
-              ? !(root.ringWindows.length > 0 || todayTiles.visible || freeResetsCard.visible
+              ? !(root.ringWindows.length > 0 || todayTiles.visible || freeResetsCard.visible || resetTimelineCard.visible
                 || balanceSection.visible || limitsSection.visible || accountsCard.visible)
               : root.viewTab === "activity" ? !(activityCard.visible || historyCard.visible)
               : root.viewTab === "models" ? !(tokenMixCard.visible || detailModelSection.visible)
