@@ -10,6 +10,11 @@ All notable changes to this project are documented in this file. The format is b
   rings, the Usage, Activity and Cost views, the Settings tabs, and used
   versus available quota.
 
+### Removed
+
+- Unreferenced screenshots of the pre-2.4.0 panel (`assets/1.png`–`6.png`,
+  `assets/5_*.png`, `docs/screenshots/usage-colors/`).
+
 ## [2.4.0] - 2026-11-29
 
 ### Added
