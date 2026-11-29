@@ -140,6 +140,56 @@ function firstRunOut(windows, nowMs, measuredAtMs) {
   return best
 }
 
+// Every current reset across providers, soonest first (issue #47).
+//
+// `sources` is one entry per provider:
+//   { providerId, providerName, windows, measuredAtMs }
+// where `windows` are the panel's normalized limit windows (title, percent,
+// resetAt, startedAt). A window without a reset, or whose reset has already
+// passed (a leftover reading until the collector runs again), is skipped.
+// Each row carries the window's pace when it can be measured, and
+// `runsOutFirst` when that pace reaches 100% before the reset — the case the
+// timeline exists to point out. Rows are capped at `maxRows` (default 6).
+function resetTimeline(sources, nowMs, maxRows) {
+  var list = Array.isArray(sources) ? sources : []
+  var now = Number(nowMs)
+  var cap = Number(maxRows) > 0 ? Math.floor(Number(maxRows)) : 6
+  if (!isFinite(now)) return []
+  var rows = []
+  var seen = {}
+  for (var i = 0; i < list.length; i++) {
+    var source = list[i] || {}
+    var windows = Array.isArray(source.windows) ? source.windows : []
+    var providerId = String(source.providerId || "")
+    for (var j = 0; j < windows.length; j++) {
+      var w = windows[j]
+      if (!w) continue
+      var reset = isoMs(w.resetAt !== undefined ? w.resetAt : w.resetsAt)
+      if (!isFinite(reset) || reset <= now) continue
+      var title = String(w.title || "Limit")
+      var key = providerId + "\u0000" + title + "\u0000" + reset
+      if (seen[key]) continue
+      seen[key] = true
+      var used = Number(w.percent)
+      var pace = windowPace(w, now, source.measuredAtMs)
+      rows.push({
+        providerId: providerId,
+        providerName: String(source.providerName || providerId || "Provider"),
+        title: title,
+        used: isFinite(used) && used >= 0 ? used : -1,
+        resetAtMs: reset,
+        resetInMs: reset - now,
+        pace: pace,
+        runsOutFirst: !!pace && pace.used < 1 && pace.runsOutInMs >= 0
+      })
+    }
+  }
+  rows.sort(function(a, b) {
+    return a.resetAtMs - b.resetAtMs || (a.providerName < b.providerName ? -1 : (a.providerName > b.providerName ? 1 : 0))
+  })
+  return rows.slice(0, cap)
+}
+
 function dayValue(day) {
   var n = Number(day && day.messageCount)
   return isFinite(n) && n > 0 ? n : 0
@@ -339,6 +389,7 @@ if (typeof module !== "undefined" && module.exports) {
     windowSpanMs: windowSpanMs,
     windowPace: windowPace,
     firstRunOut: firstRunOut,
+    resetTimeline: resetTimeline,
     activityStats: activityStats,
     heatmapGrid: heatmapGrid,
     tokenMix: tokenMix,

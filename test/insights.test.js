@@ -264,3 +264,45 @@ test("windowSpanMs: a custom-duration bucket cannot inherit a conflicting weekly
   assert.equal(Insights.windowSpanMs({ title: "Session", label: "5h window" }), 5 * HOUR)
   assert.equal(Insights.windowSpanMs({ title: "Limit", label: "5h window" }), 0)
 })
+
+test("resetTimeline: merges providers soonest first and skips past or unknown resets", () => {
+  const rows = Insights.resetTimeline([
+    { providerId: "claude", providerName: "Claude Code", windows: [
+      { title: "Session", titleExplicit: true, percent: 0.2, resetAt: iso(now + 3 * HOUR), startedAt: iso(now - 2 * HOUR) },
+      { title: "Weekly", titleExplicit: true, percent: 0.5, resetAt: iso(now + 2 * DAY), startedAt: iso(now - 5 * DAY) },
+      { title: "Stale", percent: 0.9, resetAt: iso(now - HOUR) },
+      { title: "Unknown", percent: 0.1, resetAt: "" }
+    ] },
+    { providerId: "codex", providerName: "Codex", windows: [
+      { title: "Session", titleExplicit: true, percent: 0.1, resetAt: iso(now + HOUR), startedAt: iso(now - 4 * HOUR) }
+    ] }
+  ], now)
+  assert.deepEqual(rows.map((r) => r.providerId + ":" + r.title), ["codex:Session", "claude:Session", "claude:Weekly"])
+  assert.equal(rows[0].resetInMs, HOUR)
+  assert.equal(rows[1].used, 0.2)
+})
+
+test("resetTimeline: flags a window that runs out before it resets", () => {
+  const rows = Insights.resetTimeline([
+    { providerId: "claude", providerName: "Claude Code", windows: [
+      // 80% used two days into a week: out long before the reset.
+      { title: "Weekly", titleExplicit: true, percent: 0.8, resetAt: iso(now + 5 * DAY), startedAt: iso(now - 2 * DAY) },
+      // 10% used halfway through a session: fine.
+      { title: "Session", titleExplicit: true, percent: 0.1, resetAt: iso(now + 2.5 * HOUR), startedAt: iso(now - 2.5 * HOUR) }
+    ] }
+  ], now)
+  assert.equal(rows[0].title, "Session")
+  assert.equal(rows[0].runsOutFirst, false)
+  assert.equal(rows[1].runsOutFirst, true)
+  assert.ok(rows[1].pace.runsOutInMs > 0 && rows[1].pace.runsOutInMs < 5 * DAY)
+})
+
+test("resetTimeline: dedupes identical windows, caps rows, tolerates junk", () => {
+  const w = { title: "Session", percent: 0.1, resetAt: iso(now + HOUR) }
+  assert.equal(Insights.resetTimeline([{ providerId: "a", windows: [w, w] }], now).length, 1)
+  const many = Array.from({ length: 10 }, (_, i) => ({ title: "W" + i, percent: 0, resetAt: iso(now + (i + 1) * HOUR) }))
+  assert.equal(Insights.resetTimeline([{ providerId: "a", windows: many }], now).length, 6)
+  assert.equal(Insights.resetTimeline([{ providerId: "a", windows: many }], now, 3).length, 3)
+  assert.deepEqual(Insights.resetTimeline(null, now), [])
+  assert.deepEqual(Insights.resetTimeline([null, { windows: [null] }], now), [])
+})
