@@ -9,6 +9,29 @@ const DAY = 24 * HOUR
 const now = Date.parse("2026-11-25T12:00:00Z")
 const iso = (ms) => new Date(ms).toISOString()
 
+test("quotaRingWindows: Session stays first when its reset is absent or later than Weekly", () => {
+  const weekly = { title: "Weekly", percent: 0.93, resetAt: iso(now + DAY) }
+  const opus = { title: "Opus Weekly", percent: 0.98, resetAt: iso(now + 2 * DAY) }
+  const readings = [
+    { title: "Session", percent: 0.12, resetAt: iso(now + 4 * HOUR) },
+    { title: "Session", percent: 0, resetAt: "" },
+    { title: "Session", percent: 0.03, resetAt: iso(now + DAY + HOUR) }
+  ]
+  for (const session of readings) {
+    assert.deepEqual(Insights.quotaRingWindows([weekly, opus, session], now), [session, weekly])
+  }
+})
+
+test("quotaRingWindows: other windows keep the fullest-current selection in reset order", () => {
+  const stale = { title: "Daily", percent: 1, resetAt: iso(now - HOUR) }
+  const soon = { title: "Weekly", percent: 0.8, resetAt: iso(now + HOUR) }
+  const later = { title: "Opus Weekly", percent: 0.9, resetAt: iso(now + DAY) }
+  const lower = { title: "Monthly", percent: 0.5, resetAt: "" }
+  assert.deepEqual(Insights.quotaRingWindows([stale, later, lower, soon], now), [soon, later])
+  assert.deepEqual(Insights.quotaRingWindows([stale], now), [stale])
+  assert.deepEqual(Insights.quotaRingWindows([], now), [])
+})
+
 function days(values, endIso) {
   const end = Date.parse(endIso + "T00:00:00Z")
   return values.map((v, i) => ({
