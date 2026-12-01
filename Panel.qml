@@ -339,26 +339,7 @@ Panel {
       + " (" + root.resetClock(next) + ")" : ""
   }
 
-  // The windows the overview draws as rings: Session and Weekly when the
-  // account has both (the pair coding plans are judged by), otherwise up to
-  // the two fullest current windows, soonest reset first.
-  readonly property var ringWindows: {
-    var all = limitWindows(provider)
-    var current = all.filter(function(w) { return !root.windowIsStale(w) })
-    var pool = current.length > 0 ? current : all
-    var session = null
-    var weekly = null
-    for (var i = 0; i < pool.length; i++) {
-      if (!session && pool[i].title === "Session") session = pool[i]
-      if (!weekly && pool[i].title === "Weekly") weekly = pool[i]
-    }
-    var picked = session && weekly ? [session, weekly]
-      : pool.slice().sort(function(a, b) { return b.percent - a.percent }).slice(0, 2)
-    return picked.sort(function(a, b) {
-      var ra = root.resetMsFor(a), rb = root.resetMsFor(b)
-      return (ra < 0 ? Infinity : ra) - (rb < 0 ? Infinity : rb)
-    })
-  }
+  readonly property var ringWindows: Insights.quotaRingWindows(limits, nowMs)
 
   // The current window that hands room back soonest.
   readonly property var nextReset: {

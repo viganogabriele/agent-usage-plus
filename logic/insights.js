@@ -140,6 +140,25 @@ function firstRunOut(windows, nowMs, measuredAtMs) {
   return best
 }
 
+// Keep the standard pair in fixed positions, even between sessions when
+// there is no session reset. Other pairs are displayed in reset order.
+function quotaRingWindows(windows, nowMs) {
+  var current = windows.filter(function(w) {
+    var reset = isoMs(w.resetAt)
+    return !isFinite(reset) || reset > nowMs
+  })
+  var pool = current.length > 0 ? current : windows
+  var session = pool.find(function(w) { return w.title === "Session" })
+  var weekly = pool.find(function(w) { return w.title === "Weekly" })
+  if (session && weekly) return [session, weekly]
+
+  var picked = pool.slice().sort(function(a, b) { return b.percent - a.percent }).slice(0, 2)
+  return picked.sort(function(a, b) {
+    var ra = isoMs(a.resetAt), rb = isoMs(b.resetAt)
+    return (ra >= nowMs ? ra : Infinity) - (rb >= nowMs ? rb : Infinity)
+  })
+}
+
 // Every current reset across providers, soonest first (issue #47).
 //
 // `sources` is one entry per provider:
@@ -389,6 +408,7 @@ if (typeof module !== "undefined" && module.exports) {
     windowSpanMs: windowSpanMs,
     windowPace: windowPace,
     firstRunOut: firstRunOut,
+    quotaRingWindows: quotaRingWindows,
     resetTimeline: resetTimeline,
     activityStats: activityStats,
     heatmapGrid: heatmapGrid,
