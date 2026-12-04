@@ -104,6 +104,7 @@ def collector_environment(account_id: str, provider: str, path: str = "") -> dic
         raise ValueError("Account path must be an existing absolute directory")
     directory = account_directory(account_id)
     environment = os.environ.copy()
+    environment.pop("AGENT_USAGE_PLUS_PROFILES_JSON", None)
     for name in AUTH_ENV[provider]:
         environment.pop(name, None)
     # The upstream scanners also count ~/.pi, ~/.omp and the shared OpenCode
@@ -193,7 +194,7 @@ def remove_unconfigured_records(profiles: dict[str, dict[str, str]]) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--profiles-json", default="{}")
+    parser.add_argument("--profiles-json", default=None)
     parser.add_argument("--discover-json")
     parser.add_argument("--provider", choices=("claude", "codex"), default="codex")
     parser.add_argument("--force", action="store_true")
@@ -201,6 +202,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--except", dest="excluded", action="append", default=[])
     parser.add_argument("accounts", nargs="*")
     args = parser.parse_intermixed_args(argv)
+    if args.discover_json is None:
+        args.discover_json = os.environ.get("AGENT_USAGE_PLUS_DISCOVER_JSON")
     if args.discover_json is not None:
         try:
             if len(args.discover_json.encode("utf-8")) > MAX_CONFIG_BYTES:
@@ -214,7 +217,10 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"error": "No accounts imported. Check the paths: use existing CLI directories or their parent directory."}))
             return 2
     try:
-        profiles = profiles_from_json(args.profiles_json)
+        raw_profiles = args.profiles_json
+        if raw_profiles is None:
+            raw_profiles = os.environ.get("AGENT_USAGE_PLUS_PROFILES_JSON", "{}")
+        profiles = profiles_from_json(raw_profiles)
     except (ValueError, json.JSONDecodeError) as exc:
         print(f"agent-usage-plus-accounts: {exc}", file=sys.stderr)
         return 2

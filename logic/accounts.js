@@ -84,7 +84,7 @@ function commandForProfile(id, provider, dataRoot, login, path, home) {
   var cleanEnv = "env " + AUTH_ENV[provider].map(function(name) { return "-u " + name }).join(" ") + " "
   if (provider === "claude")
     return cleanEnv + "CLAUDE_CONFIG_DIR=" + quote(native)
-      + " claude" + (login ? " auth login" : " --permission-mode auto")
+      + " claude" + (login ? " auth login" : "")
   return cleanEnv + "CODEX_HOME=" + quote(native)
     + " codex" + (login ? " login" : "") + (path ? "" : " -c cli_auth_credentials_store=file")
 }

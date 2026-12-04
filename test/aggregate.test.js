@@ -341,6 +341,14 @@ test("buildLocalSnapshot: with no isProviderEnabled callback, every record is in
   assert.ok(snapshot.providers.codex)
 })
 
+test("buildLocalSnapshot: account records never reach the shared sync snapshot", () => {
+  const claude = readFixture("claude-ok.json")
+  const account = { ...claude, id: "claude-private-label", name: "Claude · Private Label", managedBy: "agent-usage-plus-accounts" }
+  const snapshot = Aggregate.buildLocalSnapshot([claude, account], "dev", () => true)
+  assert.deepEqual(Object.keys(snapshot.providers), [claude.id])
+  assert.doesNotMatch(JSON.stringify(snapshot), /Private Label|private-label/)
+})
+
 test("buildLocalSnapshot: null records in the list are skipped without throwing", () => {
   const claude = readFixture("claude-ok.json")
   assert.doesNotThrow(() => Aggregate.buildLocalSnapshot([null, claude, undefined], "dev", () => true))

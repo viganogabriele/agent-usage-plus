@@ -39,7 +39,9 @@ Item {
     if (!paths.length) return
     accountImportStatus = "Looking for accounts…"
     var scriptPath = decodeURIComponent(String(Qt.resolvedUrl("collectors/bin/agent-usage-plus-accounts")).replace(/^file:\/\//, ""))
-    accountImportProcess.command = [scriptPath, "--discover-json", JSON.stringify(paths), "--provider", provider]
+    // Imported paths go through the environment, not argv (readable by any local user).
+    accountImportProcess.environment = { "AGENT_USAGE_PLUS_DISCOVER_JSON": JSON.stringify(paths) }
+    accountImportProcess.command = [scriptPath, "--provider", provider]
     accountImportProcess.running = true
   }
 
@@ -324,7 +326,6 @@ Item {
     var scriptPath = decodeURIComponent(scriptUrl.replace(/^file:\/\//, ""))
     if (kind === "force") updateArgs.unshift("--force")
     if (kind === "limits") updateArgs.unshift("--limits-only")
-    updateArgs.push("--profiles-json", root.profilesJson)
     return ["/bin/bash", scriptPath].concat(updateArgs)
   }
 
@@ -343,6 +344,9 @@ Item {
       if (kind === "force" || root.pendingUpdateKind === "") root.pendingUpdateKind = kind
       return
     }
+    // Account labels and imported CLI paths travel in the environment, not in
+    // argv, which any local user can read from /proc/<pid>/cmdline.
+    updateProcess.environment = { "AGENT_USAGE_PLUS_PROFILES_JSON": root.profilesJson }
     updateProcess.command = boundedCommand(updateCommand(kind, agentIds), root.maxUpdateStderrBytes)
     updateProcess.running = true
   }

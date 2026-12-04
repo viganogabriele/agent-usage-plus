@@ -25,6 +25,11 @@ Claude runs with `CLAUDE_CONFIG_DIR`; Codex runs with `CODEX_HOME` and file-base
 credential storage. The widget stores only account IDs, names, and the active
 choice, plus imported paths, in its settings. The providers' CLIs handle their own credentials.
 
+Account records are never written to the Multi-device sync folder, and the
+widget passes account names and imported paths to the collectors through the
+environment rather than command-line arguments. Sessions launched from an
+imported account use that profile's own permission settings.
+
 Choosing an account affects new CLI sessions launched from the widget. It
 doesn't change terminals or sessions already running, nor a `claude` or
 `codex` command typed in another terminal. Removing an account from Settings

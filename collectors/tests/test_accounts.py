@@ -75,6 +75,30 @@ class AccountCollectorTests(unittest.TestCase):
             self.assertEqual(record["brand"], "claude")
             self.assertEqual(record["limits"], [{"percent": .4}])
 
+    def test_profiles_come_from_environment_and_stay_out_of_collectors(self):
+        raw = json.dumps({"claude-work": {"provider": "claude", "name": "Work"}})
+        with tempfile.TemporaryDirectory() as temporary:
+            with patch.dict(os.environ, {"XDG_DATA_HOME": temporary, "XDG_STATE_HOME": temporary,
+                                         "AGENT_USAGE_PLUS_PROFILES_JSON": raw}):
+                seen = {}
+                def emit_record(_command, **kwargs):
+                    seen.update(kwargs["env"])
+                    kwargs["stdout"].write(json.dumps({"id": "claude"}).encode())
+                with patch.object(accounts.subprocess, "run", side_effect=emit_record):
+                    self.assertEqual(accounts.main([]), 0)
+                self.assertNotIn("AGENT_USAGE_PLUS_PROFILES_JSON", seen)
+                self.assertTrue((accounts.usage_dir() / "claude-work.json").exists())
+
+    def test_discovery_paths_can_come_from_environment(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary) / "work"
+            home.mkdir()
+            (home / "projects").mkdir()
+            with patch.dict(os.environ, {"AGENT_USAGE_PLUS_DISCOVER_JSON": json.dumps([str(home)])}), \
+                 patch("builtins.print") as printed:
+                self.assertEqual(accounts.main(["--provider", "claude"]), 0)
+            self.assertIn("profiles", json.loads(printed.call_args[0][0]))
+
     def test_removal_only_deletes_records_owned_by_account_runner(self):
         with tempfile.TemporaryDirectory() as temporary:
             with patch.dict(os.environ, {"XDG_STATE_HOME": temporary}):

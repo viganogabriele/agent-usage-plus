@@ -509,6 +509,9 @@ function buildLocalSnapshot(records, deviceId, isProviderEnabled) {
   for (var i = 0; i < list.length; i++) {
     var record = list[i]
     if (!record || !record.id) continue
+    // Imported/added accounts carry user-chosen labels and name-derived ids;
+    // the sync folder only shares usage counts, so they stay on this machine.
+    if (record.managedBy === "agent-usage-plus-accounts") continue
     var id = sanitizeProviderId(record.id)
     if (isProviderEnabled && !isProviderEnabled(id)) continue
     if (++count > 100) break

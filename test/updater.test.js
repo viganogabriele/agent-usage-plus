@@ -213,6 +213,25 @@ test("plugin updater keeps account settings out of Omarchy's updater arguments",
   assert.doesNotMatch(fs.readFileSync(calls, "utf8"), /profiles-json/)
 })
 
+test("plugin updater takes account settings from the environment and hides them from collectors", t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "agent-usage-accounts-env-"))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  const base = path.join(root, "base-updater")
+  const bundled = path.join(root, "bundled-runner")
+  const calls = path.join(root, "calls")
+  executable(base, `printf 'base:%s|%s\\n' "$*" "\${AGENT_USAGE_PLUS_PROFILES_JSON-unset}" >>"${calls}"`)
+  executable(bundled, `printf 'bundled:%s|%s\\n' "$*" "\${AGENT_USAGE_PLUS_PROFILES_JSON-unset}" >>"${calls}"`)
+  execFileSync("bash", [pluginUpdater, "--force"], {
+    env: { ...process.env, XDG_STATE_HOME: path.join(root, "state"),
+      AGENT_USAGE_PLUS_PROFILES_JSON: '{"claude-secret-label":{"provider":"claude","name":"Secret Label"}}',
+      AGENT_USAGE_PLUS_BASE_UPDATER: base, AGENT_USAGE_PLUS_BUNDLED_RUNNER: bundled },
+  })
+  const recorded = fs.readFileSync(calls, "utf8")
+  assert.doesNotMatch(recorded, /Secret Label|claude-secret-label/)
+  assert.match(recorded, /base:.*\|unset/)
+  assert.match(recorded, /bundled:.*\|unset/)
+})
+
 test("the plugin uses its current updater even when an older companion is installed", t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "agent-usage-e2e-"))
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))

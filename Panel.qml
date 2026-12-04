@@ -5250,7 +5250,7 @@ Panel {
                 SettingToggle {
                   width: parent.width
                   title: "Combine machines"
-                  description: "Add up today's tokens and history from every machine that shares one already-synced folder (Syncthing, Nextcloud, a network mount). This panel only reads and writes its own snapshot there — it never does the syncing."
+                  description: "Add up today's tokens and history from every machine that shares one already-synced folder (Syncthing, Nextcloud, a network mount). This panel only reads and writes its own snapshot there — it never does the syncing. Extra accounts stay on this machine."
                   checked: usage.syncEnabled
                   onToggled: usage.setSyncEnabled(!usage.syncEnabled)
                 }

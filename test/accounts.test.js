@@ -34,7 +34,7 @@ test("new profile ids remain unique and filename safe", () => {
 test("profile commands select the matching CLI directory without interpolating labels", () => {
   const path = "/home/user's/data"
   assert.match(Accounts.commandForProfile("claude-work", "claude", path, false),
-    /CLAUDE_CONFIG_DIR='\/home\/user'\\''s\/data\/agent-usage-plus-accounts\/claude-work\/claude' claude --permission-mode auto$/)
+    /CLAUDE_CONFIG_DIR='\/home\/user'\\''s\/data\/agent-usage-plus-accounts\/claude-work\/claude' claude$/)
   assert.match(Accounts.commandForProfile("claude-work", "claude", path, false), /-u ANTHROPIC_API_KEY/)
   assert.match(Accounts.commandForProfile("codex-work", "codex", path, true), /codex login -c cli_auth_credentials_store=file$/)
   assert.equal(Accounts.commandForProfile("codex-work", "claude", path, false), "")

@@ -32,8 +32,15 @@ flags=()
 declare -A requested=()
 declare -A excluded=()
 args=()
+# Account settings arrive in the environment so labels and CLI paths never
+# appear in argv. Take them out of the environment before any collector runs.
 profiles_json='{}'
 profiles_supplied=false
+if [[ -v AGENT_USAGE_PLUS_PROFILES_JSON ]]; then
+  profiles_json=$AGENT_USAGE_PLUS_PROFILES_JSON
+  profiles_supplied=true
+  unset AGENT_USAGE_PLUS_PROFILES_JSON
+fi
 while (($#)); do
   if [[ $1 == --profiles-json ]]; then
     profiles_json=${2:-'{}'}
@@ -74,7 +81,7 @@ status=0
 "$base_updater" "${args[@]}" --except devin --except agy &
 base_pid=$!
 if $profiles_supplied; then
-  "$account_runner" --profiles-json "$profiles_json" "${args[@]}" &
+  AGENT_USAGE_PLUS_PROFILES_JSON=$profiles_json "$account_runner" "${args[@]}" &
   account_pid=$!
 fi
 if ((${#bundled_wanted[@]} > 0)); then
