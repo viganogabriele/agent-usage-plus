@@ -107,19 +107,56 @@ if $enable_timer; then
   check_unit_owned "$service_unit" "$service_description"
   check_unit_owned "$timer_unit" "$timer_description"
 fi
+# The package directory must be a real directory this user owns, never a link:
+# a link would send the copies and permission changes somewhere else.
+data_parent=$(dirname -- "$data_root")
+if [[ -e $data_root || -L $data_root ]]; then
+  if [[ -L $data_root || ! -d $data_root || ! -O $data_root ]]; then
+    echo "Refusing to install into $data_root: it is not a directory owned by $(id -un)" >&2
+    exit 1
+  fi
+fi
+if [[ -e $data_parent && ( ! -d $data_parent || ! -O $data_parent ) ]]; then
+  echo "Refusing to install into $data_parent: it is not a directory owned by $(id -un)" >&2
+  exit 1
+fi
 
 # ---- Apply.
-mkdir -p "$data_root"
-mkdir -p "$data_root/agent_usage_collectors"
-cp -a "$source_root/agent_usage_collectors/." "$data_root/agent_usage_collectors/"
-mkdir -p "$data_root/bin"
-cp -a "$source_root/bin/." "$data_root/bin/"
-mkdir -p "$data_root/scripts" "$data_root/logic"
-cp -a "$(dirname "$source_root")/scripts/calculate-api-cost" "$data_root/scripts/"
-cp -a "$(dirname "$source_root")/logic/cost.js" "$(dirname "$source_root")/logic/api-price-catalogue.js" "$data_root/logic/"
-chmod 0755 "$data_root/bin/agent-usage-plus-collectors" "$data_root/bin/agent-usage-plus-accounts" "$data_root/bin/omarchy-agent-usage-openrouter" "$data_root/bin/omarchy-agent-usage-deepseek" "$data_root/bin/omarchy-agent-usage-xai" "$data_root/bin/omarchy-agent-usage-zai" "$data_root/bin/omarchy-agent-usage-gemini" "$data_root/bin/omarchy-agent-usage-cursor" "$data_root/bin/omarchy-agent-usage-devin" "$data_root/bin/omarchy-agent-usage-kimi" "$data_root/bin/omarchy-agent-usage-opencode-go" "$data_root/bin/omarchy-agent-usage-agy" "$data_root/bin/omarchy-agent-usage-claude-cost" "$data_root/bin/omarchy-agent-usage-codex-cost" "$data_root/scripts/calculate-api-cost"
-chmod 0755 "$data_root/bin/agent-usage-plus-update"
-chmod 0755 "$data_root/bin/omarchy-agent-usage-codex-compat" "$data_root/bin/omarchy-agent-usage-claude-compat" "$data_root/bin/omarchy-agent-usage-update"
+# Build the package in a fresh private directory and swap it in whole, so no
+# copy or chmod ever goes through a link left in an existing install.
+mkdir -p -- "$data_parent"
+staging=$(mktemp -d -- "$data_parent/.agent-usage-plus-collectors.new.XXXXXX")
+previous=""
+cleanup() {
+  [[ -n $staging && -d $staging ]] && rm -rf -- "$staging"
+  [[ -n $previous && -d $previous ]] && rm -rf -- "$previous"
+  return 0
+}
+trap cleanup EXIT
+build_root="$staging/package"
+mkdir -- "$build_root" "$build_root/agent_usage_collectors" "$build_root/bin" "$build_root/scripts" "$build_root/logic"
+cp -a -- "$source_root/agent_usage_collectors/." "$build_root/agent_usage_collectors/"
+cp -a -- "$source_root/bin/." "$build_root/bin/"
+cp -a -- "$(dirname "$source_root")/scripts/calculate-api-cost" "$build_root/scripts/"
+cp -a -- "$(dirname "$source_root")/logic/cost.js" "$(dirname "$source_root")/logic/api-price-catalogue.js" "$build_root/logic/"
+chmod 0755 "$build_root/bin/agent-usage-plus-collectors" "$build_root/bin/agent-usage-plus-accounts" "$build_root/bin/omarchy-agent-usage-openrouter" "$build_root/bin/omarchy-agent-usage-deepseek" "$build_root/bin/omarchy-agent-usage-xai" "$build_root/bin/omarchy-agent-usage-zai" "$build_root/bin/omarchy-agent-usage-gemini" "$build_root/bin/omarchy-agent-usage-cursor" "$build_root/bin/omarchy-agent-usage-devin" "$build_root/bin/omarchy-agent-usage-kimi" "$build_root/bin/omarchy-agent-usage-opencode-go" "$build_root/bin/omarchy-agent-usage-agy" "$build_root/bin/omarchy-agent-usage-claude-cost" "$build_root/bin/omarchy-agent-usage-codex-cost" "$build_root/scripts/calculate-api-cost"
+chmod 0755 "$build_root/bin/agent-usage-plus-update"
+chmod 0755 "$build_root/bin/omarchy-agent-usage-codex-compat" "$build_root/bin/omarchy-agent-usage-claude-compat" "$build_root/bin/omarchy-agent-usage-update"
+chmod 0755 -- "$build_root"
+if [[ -n $(find "$build_root" -type l -print -quit) ]]; then
+  echo "Refusing to install: the package source contains a symbolic link" >&2
+  exit 1
+fi
+
+if [[ -d $data_root ]]; then
+  previous=$(mktemp -d -- "$data_parent/.agent-usage-plus-collectors.old.XXXXXX")
+  mv -T -- "$data_root" "$previous/package"
+fi
+if ! mv -T -- "$build_root" "$data_root"; then
+  [[ -n $previous ]] && mv -T -- "$previous/package" "$data_root"
+  echo "Could not install into $data_root" >&2
+  exit 1
+fi
 
 if $codex_cli_compat; then
   mkdir -p "$user_bin"
