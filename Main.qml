@@ -351,6 +351,34 @@ Item {
     updateProcess.running = true
   }
 
+  // Runs `command` privately: it is written to a one-shot 0600 script and the
+  // callback receives the `bash <script>` invocation to hand to the launcher,
+  // so account ids and CLI paths never land in a process's argv.
+  property var pendingLaunchCallback: null
+  Process {
+    id: launchPrepProcess
+    running: false
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var callback = root.pendingLaunchCallback
+        root.pendingLaunchCallback = null
+        var invocation = Accounts.launchInvocation(text.trim())
+        if (callback && invocation) callback(invocation)
+        else console.warn("agents", "Could not prepare the account launcher")
+      }
+    }
+  }
+  function launchPrivately(command, callback) {
+    var script = Accounts.launchScript(command)
+    if (!script || launchPrepProcess.running) return false
+    root.pendingLaunchCallback = callback
+    launchPrepProcess.environment = { "AGENT_USAGE_PLUS_LAUNCH_SCRIPT": script }
+    launchPrepProcess.command = ["sh", "-c", Accounts.WRITE_LAUNCH_SCRIPT]
+    launchPrepProcess.running = true
+    return true
+  }
+
   function refresh() { refreshAll(true) }
   function refreshAll(force) { runUpdate(force === true ? "force" : "normal") }
 

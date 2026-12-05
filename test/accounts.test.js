@@ -67,3 +67,16 @@ test("launch account falls back to default for removed, missing and foreign prof
   assert.equal(Accounts.activeId("claude", profiles, selected), "claude")
   assert.equal(Accounts.activeId("codex", Accounts.applyEdits(profiles, { "codex-work": null }), selected), "codex")
 })
+
+test("launch scripts keep ids and CLI paths out of the terminal command line", () => {
+  const command = Accounts.commandForProfile("claude-work", "claude", "/d", false, "/home/u/.claude-work", "/home/u")
+  const script = Accounts.launchScript(command)
+  assert.match(script, /^rm -f -- "\$0"\nexec env /)
+  assert.match(script, /CLAUDE_CONFIG_DIR='\/home\/u\/\.claude-work'/)
+  assert.equal(Accounts.launchScript(""), "")
+  const invocation = Accounts.launchInvocation("/run/user/1000/agent-usage-plus-launch.aB3xYz")
+  assert.equal(invocation, "bash /run/user/1000/agent-usage-plus-launch.aB3xYz")
+  assert.ok(!invocation.includes("claude-work"))
+  assert.equal(Accounts.launchInvocation("/tmp/x; rm -rf ~"), "")
+  assert.equal(Accounts.launchInvocation(""), "")
+})

@@ -674,9 +674,14 @@ Panel {
     var profile = usage.accountProfiles[providerId]
     var command = profile
       ? Accounts.commandForProfile(providerId, profile.provider, usage.accountDataRoot, false, profile.path, usage.home) : ""
-    if (root.bar) root.bar.run(command
-      ? Agents.WORKDIR_GUARD + Agents.LAUNCH_PREFIX + " " + command
-      : Agents.launchCommandFor(providerId))
+    var bar = root.bar
+    if (bar && command) {
+      usage.launchPrivately(command, function(invocation) {
+        bar.run(Agents.WORKDIR_GUARD + Agents.LAUNCH_PREFIX + " " + invocation)
+      })
+    } else if (bar) {
+      bar.run(Agents.launchCommandFor(providerId))
+    }
     root.close()
   }
 
@@ -684,7 +689,10 @@ Panel {
     var profile = usage.accountProfiles[accountId]
     if (!profile || !root.bar) return
     var command = Accounts.commandForProfile(accountId, profile.provider, usage.accountDataRoot, true, profile.path, usage.home)
-    if (command) root.bar.run(Agents.WORKDIR_GUARD + Agents.LAUNCH_PREFIX + " " + command)
+    var bar = root.bar
+    if (command) usage.launchPrivately(command, function(invocation) {
+      bar.run(Agents.WORKDIR_GUARD + Agents.LAUNCH_PREFIX + " " + invocation)
+    })
     root.close()
   }
 

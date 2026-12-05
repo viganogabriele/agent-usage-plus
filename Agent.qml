@@ -57,7 +57,11 @@ Item {
       root.reloadPending = true
       return
     }
-    readProcess.command = ["head", "-c", String(root.maxBytes + 1), root.path]
+    // The record name is derived from an account label, so the path goes
+    // through the environment rather than argv (readable by any local user).
+    readProcess.environment = { "AGENT_USAGE_PLUS_RECORD": root.path }
+    readProcess.command = ["sh", "-c", 'exec head -c "$1" -- "$AGENT_USAGE_PLUS_RECORD"',
+      "read-record", String(root.maxBytes + 1)]
     readProcess.running = true
   }
 
