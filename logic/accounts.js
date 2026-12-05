@@ -89,5 +89,22 @@ function commandForProfile(id, provider, dataRoot, login, path, home) {
     + " codex" + (login ? " login" : "") + (path ? "" : " -c cli_auth_credentials_store=file")
 }
 
+// Launch and sign-in run inside a terminal whose argv anyone local can read, so
+// the profile id and imported CLI path must not be on that command line. They
+// go into a private one-shot script instead; only its random name is visible.
+function launchScript(command) {
+  return command ? 'rm -f -- "$0"\nexec ' + command + "\n" : ""
+}
+
+// Shell that writes $AGENT_USAGE_PLUS_LAUNCH_SCRIPT to a fresh 0600 file and
+// prints its path. The script text reaches it through the environment.
+var WRITE_LAUNCH_SCRIPT = 'umask 077; f=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/agent-usage-plus-launch.XXXXXX") || exit 1; '
+  + 'printf \'%s\' "$AGENT_USAGE_PLUS_LAUNCH_SCRIPT" > "$f" && printf \'%s\' "$f"'
+
+function launchInvocation(file) {
+  return /^\/[A-Za-z0-9_.\/-]+$/.test(String(file)) ? "bash " + file : ""
+}
+
 if (typeof module !== "undefined" && module.exports)
-  module.exports = { normalizeProfiles, nextProfileId, newProfiles, applyEdits, activeId, commandForProfile }
+  module.exports = { normalizeProfiles, nextProfileId, newProfiles, applyEdits, activeId, commandForProfile,
+    launchScript, launchInvocation, WRITE_LAUNCH_SCRIPT }
