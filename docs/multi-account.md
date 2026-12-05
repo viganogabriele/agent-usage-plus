@@ -19,16 +19,27 @@ The original `claude` and `codex` logins remain the default account for each
 provider. Imported accounts use their existing directories and configuration;
 the widget does not copy credentials or rewrite their CLI configuration.
 New logins created with **Add** use directories under
-`$XDG_DATA_HOME/agent-usage-plus-accounts/<provider>-<name>` (or
+`$XDG_DATA_HOME/agent-usage-plus-accounts/<provider>-<random id>` (or
 `~/.local/share/agent-usage-plus-accounts` when XDG_DATA_HOME is unset).
 Claude runs with `CLAUDE_CONFIG_DIR`; Codex runs with `CODEX_HOME` and file-based
-credential storage. The widget stores only account IDs, names, and the active
-choice, plus imported paths, in its settings. The providers' CLIs handle their own credentials.
+credential storage. The providers' CLIs handle their own credentials.
 
-Account records are never written to the Multi-device sync folder, and the
-widget passes account names and imported paths to the collectors through the
-environment rather than command-line arguments. Sessions launched from an
-imported account use that profile's own permission settings.
+Account names and imported paths are stored in
+`agent-usage-plus-accounts/profiles.json`, inside that private (0700)
+directory, not in the shell settings. The settings keep only the active
+choice, by opaque account ID. Earlier versions stored profiles in the
+settings, under IDs derived from the account name; on first start they are
+moved to the private file and given new opaque IDs (the account directory and
+the provider settings follow). If any step fails, nothing changes and the
+accounts keep working as before.
+
+Account records are never written to the Multi-device sync folder. Account
+names and imported paths never appear in process arguments: collectors receive
+them through the environment, sign-in and launch run from a one-shot private
+script, and usage notifications name an extra account only as "additional
+account". New account IDs are random, so they reveal nothing about the name.
+Sessions launched from an imported account use that profile's own permission
+settings.
 
 Choosing an account affects new CLI sessions launched from the widget. It
 doesn't change terminals or sessions already running, nor a `claude` or

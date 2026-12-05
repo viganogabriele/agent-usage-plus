@@ -1499,5 +1499,26 @@ def _local_midday_ms(days_ago: int) -> float:
     return (midday - timedelta(days=days_ago)).timestamp() * 1000
 
 
+
+class RedirectPolicyTests(unittest.TestCase):
+    def redirect(self, source: str, target: str):
+        from email.message import Message
+        from urllib.request import Request
+        from agent_usage_collectors.common import _SameOriginRedirects
+
+        request = Request(source, headers={"Authorization": "Bearer secret"})
+        return _SameOriginRedirects().redirect_request(request, None, 302, "Found", Message(), target)
+
+    def test_same_https_origin_redirect_is_followed(self) -> None:
+        followed = self.redirect("https://api.example.com/a", "https://api.example.com/b")
+        self.assertEqual(followed.full_url, "https://api.example.com/b")
+
+    def test_credentials_never_follow_a_redirect_to_another_origin(self) -> None:
+        for target in ("https://evil.example.net/b", "http://api.example.com/b",
+                       "https://api.example.com:8443/b", "https://sub.api.example.com/b"):
+            with self.subTest(target=target), self.assertRaises(HTTPError):
+                self.redirect("https://api.example.com/a", target)
+
+
 if __name__ == "__main__":
     unittest.main()

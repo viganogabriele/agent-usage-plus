@@ -43,11 +43,72 @@ while (($#)); do
   esac
 done
 
+# Create or refresh a link only when nothing is there yet or the existing link
+# already points into this package. Anything else belongs to someone else.
+check_link_owned() {
+  local source="$1" target="$2"
+  [[ -e $target || -L $target ]] || return 0
+  if [[ ! -L $target || $(readlink -m -- "$target") != "$(readlink -m -- "$source")" ]]; then
+    echo "Refusing to replace $target: it is not a link installed by Agent Usage Plus" >&2
+    exit 1
+  fi
+}
+
+unit_marker="# Managed by agent-usage-plus-collectors/install.sh"
+
+# A user unit may be (re)written only when it is absent or was written by this
+# installer (current marker, or the exact description earlier versions used).
+check_unit_owned() {
+  local target="$1" legacy_description="$2"
+  [[ -e $target || -L $target ]] || return 0
+  if [[ -L $target ]] || ! grep -qxF -e "$unit_marker" -e "Description=$legacy_description" -- "$target"; then
+    echo "Refusing to replace $target: it was not installed by Agent Usage Plus" >&2
+    exit 1
+  fi
+}
+
 if $with_transcript_cost && [[ -z $omarchy_bin ]]; then
   echo "--with-transcript-cost requires --omarchy-bin DIR" >&2
   exit 2
 fi
 
+bundled_providers=(openrouter deepseek xai zai gemini cursor devin kimi opencode-go agy)
+user_bin=${XDG_BIN_HOME:-"$HOME/.local/bin"}
+unit_dir=${XDG_CONFIG_HOME:-"$HOME/.config"}/systemd/user
+service_description="Refresh Agent Usage Plus API-provider records"
+timer_description="Periodically refresh Agent Usage Plus API-provider records"
+service_unit="$unit_dir/agent-usage-plus-collectors.service"
+timer_unit="$unit_dir/agent-usage-plus-collectors.timer"
+
+# ---- Check every target first: a refusal must leave nothing changed.
+if $codex_cli_compat; then
+  check_link_owned "$data_root/bin/omarchy-agent-usage-codex-compat" "$user_bin/omarchy-agent-usage-codex"
+  check_link_owned "$data_root/bin/omarchy-agent-usage-update" "$user_bin/omarchy-agent-usage-update"
+fi
+if [[ -n $omarchy_bin ]]; then
+  [[ -d $omarchy_bin && -w $omarchy_bin ]] || { echo "Not a writable Omarchy bin directory: $omarchy_bin" >&2; exit 1; }
+  for provider in "${bundled_providers[@]}"; do
+    check_link_owned "$data_root/bin/omarchy-agent-usage-$provider" "$omarchy_bin/omarchy-agent-usage-$provider"
+  done
+  if $with_transcript_cost; then
+    for provider in claude codex; do
+      target="$omarchy_bin/omarchy-agent-usage-$provider"
+      backup="$omarchy_bin/agent-usage-plus-base-$provider"
+      if [[ -L $target ]]; then
+        check_link_owned "$data_root/bin/omarchy-agent-usage-$provider-cost" "$target"
+      elif [[ -e $target && ( -e $backup || -L $backup ) ]]; then
+        echo "Refusing to replace $target: backup already exists at $backup" >&2
+        exit 1
+      fi
+    done
+  fi
+fi
+if $enable_timer; then
+  check_unit_owned "$service_unit" "$service_description"
+  check_unit_owned "$timer_unit" "$timer_description"
+fi
+
+# ---- Apply.
 mkdir -p "$data_root"
 mkdir -p "$data_root/agent_usage_collectors"
 cp -a "$source_root/agent_usage_collectors/." "$data_root/agent_usage_collectors/"
@@ -61,66 +122,41 @@ chmod 0755 "$data_root/bin/agent-usage-plus-update"
 chmod 0755 "$data_root/bin/omarchy-agent-usage-codex-compat" "$data_root/bin/omarchy-agent-usage-claude-compat" "$data_root/bin/omarchy-agent-usage-update"
 
 if $codex_cli_compat; then
-  user_bin=${XDG_BIN_HOME:-"$HOME/.local/bin"}
-  target="$user_bin/omarchy-agent-usage-codex"
-  compat="$data_root/bin/omarchy-agent-usage-codex-compat"
-  updater_target="$user_bin/omarchy-agent-usage-update"
-  updater="$data_root/bin/omarchy-agent-usage-update"
   mkdir -p "$user_bin"
-  if [[ -e $target || -L $target ]]; then
-    resolved=$(readlink -f "$target" 2>/dev/null || true)
-    [[ $resolved == "$compat" ]] || { echo "Refusing to replace an existing local Codex collector: $target" >&2; exit 1; }
-  fi
-  if [[ -e $updater_target || -L $updater_target ]]; then
-    resolved=$(readlink -f "$updater_target" 2>/dev/null || true)
-    [[ $resolved == "$updater" ]] || { echo "Refusing to replace an existing local usage updater: $updater_target" >&2; exit 1; }
-  fi
-  ln -sfn "$compat" "$target"
-  ln -sfn "$updater" "$updater_target"
+  ln -sfn -- "$data_root/bin/omarchy-agent-usage-codex-compat" "$user_bin/omarchy-agent-usage-codex"
+  ln -sfn -- "$data_root/bin/omarchy-agent-usage-update" "$user_bin/omarchy-agent-usage-update"
 fi
 
 if [[ -n $omarchy_bin ]]; then
-  [[ -d $omarchy_bin && -w $omarchy_bin ]] || { echo "Not a writable Omarchy bin directory: $omarchy_bin" >&2; exit 1; }
-  ln -sfn "$data_root/bin/omarchy-agent-usage-openrouter" "$omarchy_bin/omarchy-agent-usage-openrouter"
-  ln -sfn "$data_root/bin/omarchy-agent-usage-deepseek" "$omarchy_bin/omarchy-agent-usage-deepseek"
-  ln -sfn "$data_root/bin/omarchy-agent-usage-xai" "$omarchy_bin/omarchy-agent-usage-xai"
-  ln -sfn "$data_root/bin/omarchy-agent-usage-zai" "$omarchy_bin/omarchy-agent-usage-zai"
-  ln -sfn "$data_root/bin/omarchy-agent-usage-gemini" "$omarchy_bin/omarchy-agent-usage-gemini"
-  ln -sfn "$data_root/bin/omarchy-agent-usage-cursor" "$omarchy_bin/omarchy-agent-usage-cursor"
-  ln -sfn "$data_root/bin/omarchy-agent-usage-devin" "$omarchy_bin/omarchy-agent-usage-devin"
-  ln -sfn "$data_root/bin/omarchy-agent-usage-kimi" "$omarchy_bin/omarchy-agent-usage-kimi"
-  ln -sfn "$data_root/bin/omarchy-agent-usage-opencode-go" "$omarchy_bin/omarchy-agent-usage-opencode-go"
-  ln -sfn "$data_root/bin/omarchy-agent-usage-agy" "$omarchy_bin/omarchy-agent-usage-agy"
+  for provider in "${bundled_providers[@]}"; do
+    ln -sfn -- "$data_root/bin/omarchy-agent-usage-$provider" "$omarchy_bin/omarchy-agent-usage-$provider"
+  done
   if $with_transcript_cost; then
+    # Opt-in and documented: the existing collector is kept, renamed to a
+    # recoverable backup, and the cost wrapper runs it as its base scanner.
     for provider in claude codex; do
       target="$omarchy_bin/omarchy-agent-usage-$provider"
       backup="$omarchy_bin/agent-usage-plus-base-$provider"
       if [[ -e $target && ! -L $target ]]; then
-        [[ ! -e $backup ]] || { echo "Refusing to replace $target: backup already exists at $backup" >&2; exit 1; }
-        mv "$target" "$backup"
-      elif [[ -L $target && $(readlink -f "$target") != "$data_root/bin/omarchy-agent-usage-$provider-cost" ]]; then
-        echo "Refusing to replace an unknown symlink: $target" >&2
-        exit 1
+        mv -- "$target" "$backup"
       fi
-      ln -sfn "$data_root/bin/omarchy-agent-usage-$provider-cost" "$target"
+      ln -sfn -- "$data_root/bin/omarchy-agent-usage-$provider-cost" "$target"
     done
   fi
 fi
 
 if $enable_timer; then
-  unit_dir=${XDG_CONFIG_HOME:-"$HOME/.config"}/systemd/user
   mkdir -p "$unit_dir"
-  cat > "$unit_dir/agent-usage-plus-collectors.service" <<EOF
+  printf '%s\n' "$unit_marker
 [Unit]
-Description=Refresh Agent Usage Plus API-provider records
+Description=$service_description
 
 [Service]
 Type=oneshot
-ExecStart=$data_root/bin/agent-usage-plus-collectors update
-EOF
-  cat > "$unit_dir/agent-usage-plus-collectors.timer" <<'EOF'
+ExecStart=$data_root/bin/agent-usage-plus-collectors update" >"$service_unit"
+  printf '%s\n' "$unit_marker
 [Unit]
-Description=Periodically refresh Agent Usage Plus API-provider records
+Description=$timer_description
 
 [Timer]
 OnBootSec=1m
@@ -128,8 +164,7 @@ OnUnitActiveSec=10m
 Persistent=true
 
 [Install]
-WantedBy=timers.target
-EOF
+WantedBy=timers.target" >"$timer_unit"
   systemctl --user daemon-reload
   systemctl --user enable --now agent-usage-plus-collectors.timer
 fi

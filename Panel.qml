@@ -1395,7 +1395,7 @@ Panel {
       if (root.activeNotificationIsTest)
         root.notificationTestStatus = exitCode === 0 ? "Sent" : "Failed"
       if (exitCode !== 0)
-        console.warn("agents/notify", "notification command failed:", notifyProcess.command.join(" "))
+        console.warn("agents/notify", "notification command failed (exit " + exitCode + ")")
       root.activeNotificationIsTest = false
       root.notificationRunning = false
       root.pumpNotificationQueue()
@@ -1421,7 +1421,15 @@ Panel {
   }
 
   function queueNotification(p, signal, severity) {
-    var name = String((p && p.providerName) || (p && p.providerId) || "Provider")
+    // Notification text is a process argument; an extra account's label must
+    // not appear in it, so those are named by their CLI only.
+    // Decided from the record itself, so it holds even when the profile list
+    // is unavailable or the account was just removed.
+    var brand = String((p && p.brand) || "")
+    var extra = p && (p.managedBy === "agent-usage-plus-accounts"
+      || ((brand === "claude" || brand === "codex") && p.providerId !== brand))
+    var name = extra ? (brand === "codex" ? "Codex" : "Claude") + " · additional account"
+      : String((p && p.providerName) || (p && p.providerId) || "Provider")
     var pct = providerPercentText(p)
     var urgency = severity === "critical" ? "critical" : "normal"
     var summary = name + " — " + (severity === "critical" ? "critical" : "warning")

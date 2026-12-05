@@ -308,6 +308,11 @@ def main() -> int:
         code = None
     namespace: dict[str, Any] = {"__name__": "agent_usage_plus_claude_base", "__file__": str(base)}
     if code is not None:
+        # Omarchy's collector runs in this process: hold its requests to the same
+        # redirect policy as the bundled collectors (no credentials off-origin).
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from agent_usage_collectors.common import install_safe_redirects
+        install_safe_redirects()
         install_daily_usage()
         sys.argv[0] = str(base)
         exec(code, namespace)

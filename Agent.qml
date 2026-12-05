@@ -57,10 +57,11 @@ Item {
       root.reloadPending = true
       return
     }
-    // The record name is derived from an account label, so the path goes
-    // through the environment rather than argv (readable by any local user).
+    // Record names can identify an account, so the path never appears in any
+    // argv: it arrives through the environment and is opened by the shell's
+    // own redirection, so `head` sees only the byte limit.
     readProcess.environment = { "AGENT_USAGE_PLUS_RECORD": root.path }
-    readProcess.command = ["sh", "-c", 'exec head -c "$1" -- "$AGENT_USAGE_PLUS_RECORD"',
+    readProcess.command = ["sh", "-c", 'exec head -c "$1" < "$AGENT_USAGE_PLUS_RECORD"',
       "read-record", String(root.maxBytes + 1)]
     readProcess.running = true
   }
@@ -68,7 +69,7 @@ Item {
   function parse(content) {
     var raw = String(content || "")
     if (raw.length > root.maxBytes) {
-      console.warn("agents", "Ignoring oversized usage record", root.path, raw.length)
+      console.warn("agents", "Ignoring an oversized usage record")
       root.record = null
       return
     }
@@ -76,7 +77,7 @@ Item {
       const parsed = JSON.parse(raw)
       root.record = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null
     } catch (e) {
-      console.warn("agents", "Ignoring bad usage record", root.path, e)
+      console.warn("agents", "Ignoring a malformed usage record")
       root.record = null
     }
   }
