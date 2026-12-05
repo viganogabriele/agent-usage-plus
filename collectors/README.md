@@ -56,6 +56,10 @@ From a clone of this repository:
 ~/.local/share/agent-usage-plus-collectors/bin/agent-usage-plus-collectors update
 ```
 
+The installer builds the package in a fresh directory and swaps it in whole,
+replacing the previous install. It refuses to install when
+`agent-usage-plus-collectors` is a symlink or a directory you do not own.
+
 The runner atomically writes `openrouter.json`, `deepseek.json`, `xai.json`,
 `zai.json`, `gemini.json`, `cursor.json`, `kimi.json`, `opencode-go.json`,
 `devin.json`, and `agy.json` under `$XDG_STATE_HOME/omarchy/agents/usage` (default

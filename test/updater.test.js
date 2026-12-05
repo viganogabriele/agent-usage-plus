@@ -159,6 +159,43 @@ test("installer never replaces commands or user units it did not install", t => 
   assert.equal(fs.existsSync(path.join(units, "agent-usage-plus-collectors.timer")), false)
 })
 
+test("installer never writes through a linked data directory or links inside an install", t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "agent-usage-install-data-"))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  const data = path.join(root, "data")
+  const elsewhere = path.join(root, "elsewhere")
+  fs.mkdirSync(data)
+  fs.mkdirSync(elsewhere)
+  const victim = path.join(elsewhere, "agent-usage-plus-collectors")
+  fs.writeFileSync(path.join(elsewhere, "keep"), "unrelated\n", { mode: 0o600 })
+  const env = { ...process.env, XDG_DATA_HOME: data }
+
+  // The package directory itself is a link: refuse, touch nothing behind it.
+  fs.symlinkSync(elsewhere, path.join(data, "agent-usage-plus-collectors"))
+  assert.throws(() => execFileSync("bash", [installer], { env, stdio: "pipe" }))
+  assert.deepEqual(fs.readdirSync(elsewhere), ["keep"])
+  assert.equal(fs.statSync(path.join(elsewhere, "keep")).mode & 0o777, 0o600)
+  assert.equal(fs.existsSync(victim), false)
+  fs.rmSync(path.join(data, "agent-usage-plus-collectors"))
+
+  // A link left inside an existing install is replaced, never followed.
+  execFileSync("bash", [installer], { env })
+  const installed = path.join(data, "agent-usage-plus-collectors")
+  fs.rmSync(path.join(installed, "bin"), { recursive: true })
+  fs.symlinkSync(elsewhere, path.join(installed, "bin"))
+  fs.rmSync(path.join(installed, "logic", "cost.js"))
+  fs.symlinkSync(path.join(elsewhere, "keep"), path.join(installed, "logic", "cost.js"))
+  execFileSync("bash", [installer], { env })
+  assert.deepEqual(fs.readdirSync(elsewhere), ["keep"])
+  assert.equal(fs.readFileSync(path.join(elsewhere, "keep"), "utf8"), "unrelated\n")
+  assert.equal(fs.statSync(path.join(elsewhere, "keep")).mode & 0o777, 0o600)
+  assert.equal(fs.lstatSync(path.join(installed, "bin")).isDirectory(), true)
+  assert.equal(fs.lstatSync(path.join(installed, "logic", "cost.js")).isFile(), true)
+  assert.ok(fs.statSync(path.join(installed, "bin", "agent-usage-plus-collectors")).mode & 0o100)
+  // No staging or backup directories are left behind.
+  assert.deepEqual(fs.readdirSync(data), ["agent-usage-plus-collectors"])
+})
+
 test("transcript-cost install changes nothing when any target is refused", t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "agent-usage-install-cost-"))
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))
