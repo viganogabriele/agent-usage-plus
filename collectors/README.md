@@ -86,6 +86,8 @@ Omarchy's updater. If your distribution's `$OMARCHY_PATH/bin` is
 root-owned (as `/usr/share/omarchy/bin` normally is), use the timer, or ask
 your system administrator to install the two symlinks. Re-run `install.sh`
 after updating this repository; it replaces only its own package and symlinks.
+If a target command, symlink or user unit already exists and was not installed
+by this package, the installer stops before changing anything.
 
 If a recent Codex CLI is logged in but Codex shows local totals with
 `Codex limits unavailable`, an older Omarchy collector may still pass the

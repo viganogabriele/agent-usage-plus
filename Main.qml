@@ -20,16 +20,199 @@ Item {
   // go through the same `omarchy bar set <id> ...` CLI the README documents,
   // and that command needs the widget id as its first argument.
   property string moduleId: ""
+  onModuleIdChanged: migrateAccounts()
 
   readonly property string home: Quickshell.env("HOME") || ""
   readonly property string usageDir: (Quickshell.env("XDG_STATE_HOME") || home + "/.local/state") + "/omarchy/agents/usage"
   readonly property string accountDataRoot: Quickshell.env("XDG_DATA_HOME") || home + "/.local/share"
-  readonly property var accountProfiles: Accounts.normalizeProfiles(setting("accountProfiles", {}))
+  // Labels and imported CLI paths are kept in a private file (directory 0700)
+  // rather than in shell settings, whose writes pass values as process
+  // arguments. `profilesLoaded` gates collector runs so a refresh started
+  // before the file is read never treats every account as removed.
+  property var storedProfiles: ({})
+  property bool profilesLoaded: false
+  property bool profilesDirReady: false
+  property string pendingProfilesText: ""
+  readonly property var accountProfiles: Accounts.normalizeProfiles(storedProfiles)
+  readonly property string accountsDir: accountDataRoot + "/agent-usage-plus-accounts"
   readonly property var selectedAccounts: setting("selectedAccounts", {})
   // Shell writes replace the whole settings object. Only profile changes need
   // another collector run.
   readonly property string profilesJson: JSON.stringify(accountProfiles)
-  onProfilesJsonChanged: if (refreshStarted) runUpdate("normal")
+  onProfilesJsonChanged: if (refreshStarted && profilesLoaded) runUpdate("normal")
+
+  FileView {
+    id: profilesFile
+    path: root.accountsDir + "/profiles.json"
+    watchChanges: true
+    atomicWrites: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: root.applyProfileStore(text())
+    onLoadFailed: root.applyProfileStore("")
+    onSaved: root.profilesSaved()
+    onSaveFailed: root.profilesSaveFailed()
+  }
+
+  function applyProfileStore(text) {
+    root.storedProfiles = Accounts.parseProfileStore(text)
+    var first = !root.profilesLoaded
+    root.profilesLoaded = true
+    root.migrateAccounts()
+    if (first && root.refreshStarted) runUpdate("normal")
+  }
+
+  // Earlier builds kept profiles in shell settings, under ids derived from the
+  // account label. Once per session this merges them into the private file
+  // and re-keys label-derived ids to opaque ones, in an order that never
+  // loses a login: rename the account directories, save the private file,
+  // and only after that save succeeds rewrite the id-keyed settings and clear
+  // the old one. A failure rolls the directory renames back. Collector runs
+  // wait for the migration so none runs with half-moved directories.
+  property bool accountMigrationRunning: false
+  property bool accountMigrationStarted: false
+  property bool accountMigrationDone: false
+  property bool accountDirsRenamed: false
+  property bool awaitingMigrationSave: false
+  property var accountMigrationPlan: ({})
+  property var accountMigrationProfiles: ({})
+  property var accountMigrationPrevious: ({})
+  readonly property string legacyProfilesJson: JSON.stringify(setting("accountProfiles", {}))
+  onLegacyProfilesJsonChanged: migrateAccounts()
+
+  function migrateAccounts() {
+    if (!root.profilesLoaded || root.moduleId === "" || root.accountMigrationRunning || root.accountMigrationDone) return
+    var legacy = Accounts.normalizeProfiles(setting("accountProfiles", {}))
+    var merged = Accounts.normalizeProfiles(Object.assign({}, legacy, root.accountProfiles))
+    var plan = Accounts.legacyRekeyPlan(merged)
+    if (!Object.keys(legacy).length && !Object.keys(plan).length) {
+      root.accountMigrationDone = true
+      return
+    }
+    root.accountMigrationRunning = true
+    root.accountMigrationStarted = false
+    root.accountDirsRenamed = false
+    root.accountMigrationPlan = plan
+    root.accountMigrationPrevious = merged
+    root.accountMigrationProfiles = Accounts.remapKeys(merged, plan)
+    if (!updateProcess.running) startAccountMigration()
+  }
+
+  function startAccountMigration() {
+    if (!root.accountMigrationRunning || root.accountMigrationStarted) return
+    root.accountMigrationStarted = true
+    if (!Object.keys(root.accountMigrationPlan).length) {
+      saveMigratedProfiles()
+      return
+    }
+    renameAccountDirs(root.accountMigrationPlan)
+  }
+
+  function renameAccountDirs(plan) {
+    accountRenameProcess.environment = {
+      "AGENT_USAGE_PLUS_RENAMES": JSON.stringify({ root: root.accountsDir, plan: plan })
+    }
+    accountRenameProcess.command = ["python3", "-c", Accounts.RENAME_ACCOUNT_DIRS]
+    accountRenameProcess.running = true
+  }
+
+  Process {
+    id: accountRenameProcess
+    running: false
+    stderr: StdioCollector { waitForEnd: true }
+    onExited: function(exitCode) {
+      if (!root.accountMigrationRunning) return
+      if (root.accountDirsRenamed) {
+        // This was the rollback after a failed save.
+        root.finishAccountMigration(false)
+      } else if (exitCode === 0) {
+        root.accountDirsRenamed = true
+        root.saveMigratedProfiles()
+      } else {
+        root.finishAccountMigration(false)
+      }
+    }
+  }
+
+  function saveMigratedProfiles() {
+    root.awaitingMigrationSave = true
+    saveProfiles(root.accountMigrationProfiles)
+  }
+
+  function profilesSaved() {
+    if (!root.awaitingMigrationSave) return
+    root.awaitingMigrationSave = false
+    var plan = root.accountMigrationPlan
+    if (Object.keys(plan).length) {
+      const providers = settings && settings.providers ? settings.providers : {}
+      if (Object.keys(providers).some(function(id) { return Object.prototype.hasOwnProperty.call(plan, id) }))
+        writeSetting("providers", JSON.stringify(Accounts.remapKeys(providers, plan)))
+      const selected = Accounts.remapValues(root.selectedAccounts, plan)
+      if (JSON.stringify(selected) !== JSON.stringify(root.selectedAccounts || {}))
+        writeSetting("selectedAccounts", JSON.stringify(selected))
+      const order = Accounts.remapList(root.providerOrder, plan)
+      if (JSON.stringify(order) !== JSON.stringify(root.providerOrder)) setProviderOrder(order)
+    }
+    if (Object.keys(Accounts.normalizeProfiles(setting("accountProfiles", {}))).length)
+      writeSetting("accountProfiles", "{}")
+    finishAccountMigration(true)
+  }
+
+  function profilesSaveFailed() {
+    root.accountImportStatus = "Could not save account settings. Check that your data directory is writable."
+    if (!root.awaitingMigrationSave) return
+    root.awaitingMigrationSave = false
+    // Nothing was saved: put the in-memory profiles and the directories back
+    // so the old settings still describe every account correctly.
+    root.storedProfiles = root.accountMigrationPrevious
+    if (root.accountDirsRenamed) {
+      const reverse = {}
+      for (const id in root.accountMigrationPlan) reverse[root.accountMigrationPlan[id]] = id
+      renameAccountDirs(reverse)
+    } else {
+      finishAccountMigration(false)
+    }
+  }
+
+  function finishAccountMigration(ok) {
+    if (!ok) console.warn("agents", "Account migration did not complete; accounts keep their previous settings")
+    root.accountMigrationRunning = false
+    root.accountMigrationDone = true
+    if (root.pendingUpdateKind !== "") {
+      const kind = root.pendingUpdateKind
+      root.pendingUpdateKind = ""
+      runUpdate(kind)
+    }
+  }
+
+  Process {
+    id: profilesDirProcess
+    running: false
+    onExited: function(exitCode) {
+      root.profilesDirReady = exitCode === 0
+      if (exitCode !== 0) {
+        console.warn("agents", "Could not prepare the private account directory")
+        root.pendingProfilesText = ""
+        root.profilesSaveFailed()
+      } else if (root.pendingProfilesText !== "") root.flushProfiles()
+    }
+  }
+
+  function saveProfiles(profiles) {
+    root.storedProfiles = Accounts.normalizeProfiles(profiles)
+    root.pendingProfilesText = Accounts.serializeProfileStore(root.storedProfiles)
+    if (root.profilesDirReady) flushProfiles()
+    else if (!profilesDirProcess.running) {
+      profilesDirProcess.command = ["sh", "-c", 'umask 077; mkdir -p -- "$1" && chmod 700 -- "$1"', "account-dir", root.accountsDir]
+      profilesDirProcess.running = true
+    }
+  }
+
+  function flushProfiles() {
+    var text = root.pendingProfilesText
+    root.pendingProfilesText = ""
+    profilesFile.setText(text)
+  }
   property string accountImportStatus: ""
   readonly property bool accountImportRunning: accountImportProcess.running
 
@@ -55,7 +238,7 @@ Item {
           if (result.error) { root.accountImportStatus = result.error; return }
           var additions = Accounts.newProfiles(root.accountProfiles, result.profiles)
           var count = Object.keys(additions).length
-          if (count) root.writeSetting("accountProfiles", JSON.stringify(Accounts.applyEdits(root.accountProfiles, additions)))
+          if (count) root.saveProfiles(Accounts.applyEdits(root.accountProfiles, additions))
           root.accountImportStatus = count ? "Imported " + count + " account(s). Refreshing usage…" : "These accounts are already configured."
         } catch (e) { root.accountImportStatus = "Account discovery failed. Check the paths and try again." }
       }
@@ -74,7 +257,7 @@ Item {
     var additions = Accounts.newProfiles(accountProfiles, [{ provider: provider, name: String(name || "") }])
     var ids = Object.keys(additions)
     if (!ids.length) return ""
-    writeSetting("accountProfiles", JSON.stringify(Accounts.applyEdits(accountProfiles, additions)))
+    saveProfiles(Accounts.applyEdits(accountProfiles, additions))
     return ids[0]
   }
 
@@ -91,7 +274,7 @@ Item {
     var wasSelected = activeAccountId(provider) === id
     var edit = {}
     edit[id] = null
-    writeSetting("accountProfiles", JSON.stringify(Accounts.applyEdits(accountProfiles, edit)))
+    saveProfiles(Accounts.applyEdits(accountProfiles, edit))
     if (wasSelected) selectAccount(provider, provider)
   }
 
@@ -294,6 +477,10 @@ Item {
     onExited: {
       root.rescanAgents()
       root.reloadAllAgents()
+      if (root.accountMigrationRunning) {
+        root.startAccountMigration()
+        return
+      }
       if (root.pendingUpdateKind !== "") {
         var kind = root.pendingUpdateKind
         root.pendingUpdateKind = ""
@@ -338,7 +525,7 @@ Item {
   }
 
   function runUpdate(kind, agentIds) {
-    if (updateProcess.running) {
+    if (updateProcess.running || root.accountMigrationRunning) {
       // Collapse queued requests to one full rerun; a forced refresh outranks
       // the cheaper kinds it might have been queued behind.
       if (kind === "force" || root.pendingUpdateKind === "") root.pendingUpdateKind = kind
@@ -346,7 +533,9 @@ Item {
     }
     // Account labels and imported CLI paths travel in the environment, not in
     // argv, which any local user can read from /proc/<pid>/cmdline.
-    updateProcess.environment = { "AGENT_USAGE_PLUS_PROFILES_JSON": root.profilesJson }
+    // Until the private profile file is read, run without account settings:
+    // the account runner then stays idle instead of pruning account records.
+    updateProcess.environment = root.profilesLoaded ? { "AGENT_USAGE_PLUS_PROFILES_JSON": root.profilesJson } : {}
     updateProcess.command = boundedCommand(updateCommand(kind, agentIds), root.maxUpdateStderrBytes)
     updateProcess.running = true
   }
@@ -619,21 +808,20 @@ Item {
   // path, with no extra plumbing and no reopening the panel required.
   property var settingsWriteQueue: []
   property bool settingsWriteRunning: false
+  property string settingsWriteKey: ""
 
   Process {
     id: settingsWriteProcess
     running: false
     onExited: function(exitCode) {
+      // Never log the command or its output: both can echo the setting value.
       if (exitCode !== 0)
-        console.warn("agents/settings", "omarchy bar set failed:", settingsWriteProcess.command.join(" "))
+        console.warn("agents/settings", "omarchy bar set failed for", root.settingsWriteKey, "(exit " + exitCode + ")")
       root.settingsWriteRunning = false
       root.pumpSettingsWriteQueue()
     }
 
-    stderr: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: if (text.trim() !== "") console.warn("agents/settings", text.trim())
-    }
+    stderr: StdioCollector { waitForEnd: true }
   }
 
   // Queued rather than fired immediately: a slider release and a toggle click
@@ -653,6 +841,7 @@ Item {
     if (root.settingsWriteQueue.length === 0) return
     var next = root.settingsWriteQueue.shift()
     root.settingsWriteRunning = true
+    root.settingsWriteKey = next.key
     settingsWriteProcess.command = ["omarchy", "bar", "set", root.moduleId, next.key, next.jsonValue, "--json"]
     settingsWriteProcess.running = true
   }
@@ -823,10 +1012,8 @@ Item {
       onStreamFinished: root.parseSyncScanOutput(text)
     }
 
-    stderr: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: if (text.trim() !== "") console.warn("agents/sync", text.trim())
-    }
+    // Not logged: tool errors here would echo sync-folder paths.
+    stderr: StdioCollector { waitForEnd: true }
   }
 
   FileView {
@@ -967,7 +1154,7 @@ Item {
         var parsed = JSON.parse(raw)
         if (parsed && parsed.providers) snapshots.push(parsed)
       } catch (e) {
-        console.warn("agents/sync", "Ignoring bad snapshot", currentPath, e)
+        console.warn("agents/sync", "Ignoring a malformed sync snapshot")
       }
       currentPath = ""
       currentJson = []

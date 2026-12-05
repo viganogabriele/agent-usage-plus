@@ -15,11 +15,49 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
 USER_AGENT = "agent-usage-plus-collectors/1"
 MAX_RESPONSE_BYTES = 1_048_576
+
+
+class _SameOriginRedirects(HTTPRedirectHandler):
+    """Follow a redirect only to the same HTTPS origin.
+
+    urllib re-sends every request header on a redirect, including
+    ``Authorization`` and session cookies.  A provider (or anything between
+    us and it) answering with a redirect to another host, port, or to plain
+    HTTP must not receive those credentials, so such a redirect fails the
+    request instead.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        old, new = urlsplit(req.full_url), urlsplit(newurl)
+        same_origin = (new.scheme, new.hostname, new.port) == (old.scheme, old.hostname, old.port)
+        if new.scheme != "https" or not same_origin:
+            raise HTTPError(req.full_url, code, "redirect to another origin refused", headers, None)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = build_opener(_SameOriginRedirects)
+
+
+def urlopen(request: Request, timeout: float = 10):  # noqa: ANN201
+    return _OPENER.open(request, timeout=timeout)
+
+
+def install_safe_redirects() -> None:
+    """Apply the same redirect policy to code that calls urllib directly.
+
+    The compatibility wrappers run Omarchy's own collectors in-process; this
+    makes their ``urllib.request.urlopen`` calls refuse cross-origin and
+    plain-HTTP redirects too, so their credentials stay with the origin.
+    """
+    import urllib.request
+
+    urllib.request.install_opener(_OPENER)
 
 
 def now_iso() -> str:

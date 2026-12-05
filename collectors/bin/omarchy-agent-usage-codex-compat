@@ -81,9 +81,10 @@ PATCHES = [
         'account = (account_msg.get("result") or {}).get("account") or {}\n'
         '    limits = (limits_msg.get("result") or {}).get("rateLimits") or {}',
         'if account_msg.get("error"):\n'
-        '      raise RuntimeError((account_msg["error"] or {}).get("message") or "account/read error")\n'
+        # Fixed text only: the upstream error message must not reach a record.
+        '      raise RuntimeError("account/read error")\n'
         '    if limits_msg.get("error"):\n'
-        '      raise RuntimeError((limits_msg["error"] or {}).get("message") or "account/rateLimits/read error")\n'
+        '      raise RuntimeError("account/rateLimits/read error")\n'
         '    account = (account_msg.get("result") or {}).get("account") or {}\n'
         '    limits = (limits_msg.get("result") or {}).get("rateLimits") or {}',
     ),
@@ -186,6 +187,11 @@ def main():
         else:
             install()
 
+    # Omarchy's collector runs in this process: hold its requests to the same
+    # redirect policy as the bundled collectors (no credentials off-origin).
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from agent_usage_collectors.common import install_safe_redirects
+    install_safe_redirects()
     namespace = {
         "__name__": "__main__",
         "__file__": str(PACKAGED_COLLECTOR),

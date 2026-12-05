@@ -130,6 +130,52 @@ test("compat installer links both the collector and updater", t => {
   )
 })
 
+test("installer never replaces commands or user units it did not install", t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "agent-usage-install-owned-"))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  const bin = path.join(root, "omarchy-bin")
+  const data = path.join(root, "data")
+  const config = path.join(root, "config")
+  fs.mkdirSync(bin)
+  const foreign = path.join(bin, "omarchy-agent-usage-kimi")
+  fs.writeFileSync(foreign, "#!/bin/sh\necho mine\n")
+  const env = { ...process.env, XDG_DATA_HOME: data, XDG_CONFIG_HOME: config }
+  assert.throws(() => execFileSync("bash", [installer, "--omarchy-bin", bin], { env, stdio: "pipe" }))
+  assert.equal(fs.readFileSync(foreign, "utf8"), "#!/bin/sh\necho mine\n")
+  // Nothing was linked before the refusal.
+  assert.equal(fs.existsSync(path.join(bin, "omarchy-agent-usage-openrouter")), false)
+  fs.rmSync(foreign)
+  execFileSync("bash", [installer, "--omarchy-bin", bin], { env })
+  execFileSync("bash", [installer, "--omarchy-bin", bin], { env })
+  assert.equal(fs.realpathSync(path.join(bin, "omarchy-agent-usage-kimi")),
+    path.join(data, "agent-usage-plus-collectors", "bin", "omarchy-agent-usage-kimi"))
+
+  const units = path.join(config, "systemd", "user")
+  fs.mkdirSync(units, { recursive: true })
+  const service = path.join(units, "agent-usage-plus-collectors.service")
+  fs.writeFileSync(service, "[Unit]\nDescription=Someone else\n")
+  assert.throws(() => execFileSync("bash", [installer, "--enable-timer"], { env, stdio: "pipe" }))
+  assert.equal(fs.readFileSync(service, "utf8"), "[Unit]\nDescription=Someone else\n")
+  assert.equal(fs.existsSync(path.join(units, "agent-usage-plus-collectors.timer")), false)
+})
+
+test("transcript-cost install changes nothing when any target is refused", t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "agent-usage-install-cost-"))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  const bin = path.join(root, "omarchy-bin")
+  fs.mkdirSync(bin)
+  const claude = path.join(bin, "omarchy-agent-usage-claude")
+  fs.writeFileSync(claude, "#!/bin/sh\n")
+  fs.symlinkSync("/usr/bin/true", path.join(bin, "omarchy-agent-usage-codex"))
+  const env = { ...process.env, XDG_DATA_HOME: path.join(root, "data"), XDG_BIN_HOME: path.join(root, "ub") }
+  assert.throws(() => execFileSync("bash", [installer, "--omarchy-bin", bin, "--with-transcript-cost", "--codex-cli-compat"], { env, stdio: "pipe" }))
+  assert.equal(fs.lstatSync(claude).isSymbolicLink(), false)
+  assert.equal(fs.existsSync(path.join(bin, "agent-usage-plus-base-claude")), false)
+  assert.equal(fs.existsSync(path.join(bin, "omarchy-agent-usage-kimi")), false)
+  assert.equal(fs.existsSync(path.join(root, "ub")), false)
+  assert.equal(fs.existsSync(path.join(root, "data")), false)
+})
+
 test("plugin updater adds Devin without running every bundled collector", t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "agent-usage-plugin-updater-"))
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))
