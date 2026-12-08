@@ -157,14 +157,60 @@ Panel {
   // rates" estimate. Claude and Codex can populate it from local transcript
   // history when the optional cost decorator is installed.
   readonly property var cost: provider ? (provider.cost || null) : null
+  // Session-only analytics period ("today", "week", "month", "all", "custom")
+  // and custom date bounds within the collector's available `byDay` history.
+  property string costPeriod: "month"
+  property string costCustomStart: ""
+  property string costCustomEnd: ""
+  property bool editingSubscriptionPrice: false
   // Cost analytics are deliberately session-only and Details-only. The
   // compact view is a quick status glance; showing a derived API price there
   // made it compete with the real subscription allowance and duplicated the
   // same number again below.
   readonly property var costSummary: expanded && cost ? CostAnalytics.summary(cost, provider) : null
-  readonly property var costModelRows: costSummary ? costSummary.models : []
-  readonly property var costDailyRows: costSummary ? costSummary.days : []
+  readonly property var costPeriodSummary: expanded && cost
+    ? CostAnalytics.periodSummary(cost, provider, root.costPeriod, {
+        startDate: root.costCustomStart,
+        endDate: root.costCustomEnd
+      })
+    : null
+  readonly property var costModelRows: costPeriodSummary ? costPeriodSummary.models : []
+  readonly property var costDailyRows: costPeriodSummary ? costPeriodSummary.days : []
+  readonly property real providerMonthlyPriceUsd: provider ? usage.providerMonthlyPrice(provider.providerId) : -1
+  readonly property var providerSuggestedPrice: provider ? CostAnalytics.suggestedMonthlyPrice(provider) : null
+  readonly property var subscriptionValueInfo: expanded && costPeriodSummary
+    ? CostAnalytics.subscriptionValue(costPeriodSummary, root.providerMonthlyPriceUsd)
+    : null
   readonly property var costProviderRows: expanded ? CostAnalytics.providerRows(providers) : []
+  property string projectScope: "provider"
+  property string expandedProjectName: ""
+  readonly property var providerProjectRows: expanded && usage.projectTrackingEnabled && provider
+    ? CostAnalytics.projectRowsForProvider(provider) : []
+  readonly property var allProjectRows: expanded && usage.projectTrackingEnabled
+    ? CostAnalytics.allProviderProjectRows(providers) : []
+  readonly property var activeProjectRows: projectScope === "all" ? allProjectRows : providerProjectRows
+
+  function stepCustomCostDate(which, delta) {
+    var days = costSummary && Array.isArray(costSummary.days) ? costSummary.days : []
+    if (days.length === 0) return
+    var current = which === "start"
+      ? (costPeriodSummary && costPeriodSummary.startDate ? costPeriodSummary.startDate : days[0].date)
+      : (costPeriodSummary && costPeriodSummary.endDate ? costPeriodSummary.endDate : days[days.length - 1].date)
+    var idx = -1
+    for (var i = 0; i < days.length; i++) {
+      if (days[i].date === current) { idx = i; break }
+    }
+    if (idx < 0) idx = which === "start" ? 0 : days.length - 1
+    var nextIdx = Math.max(0, Math.min(days.length - 1, idx + delta))
+    var nextDate = days[nextIdx].date
+    if (which === "start") {
+      costCustomStart = nextDate
+      if (costCustomEnd === "" || nextDate > costCustomEnd) costCustomEnd = nextDate
+    } else {
+      costCustomEnd = nextDate
+      if (costCustomStart === "" || nextDate < costCustomStart) costCustomStart = nextDate
+    }
+  }
 
   // The trend covers every day retained by the collector, including day 31.
   readonly property var historySeries: expanded && provider && Array.isArray(provider.recentDays) && provider.recentDays.length
@@ -533,10 +579,12 @@ Panel {
         // ProviderMark resolves brand-first; without this a branded account
         // record shows its real mark everywhere except the settings list.
         brand: Aggregate.sanitizeBrand(record.brand),
+        tierLabel: Aggregate.sanitizeDisplayText(record.tierLabel, 60),
         enabled: providerSettingEnabled(id),
         showInBar: providerSettingShowInBar(id),
         barRole: providerSettingBarRole(id),
-        labelMode: providerSettingLabelMode(id)
+        labelMode: providerSettingLabelMode(id),
+        monthlyPriceUsd: usage.providerMonthlyPrice(id)
       })
     }
     var configured = usage.settings && usage.settings.providers ? usage.settings.providers : {}
@@ -546,10 +594,12 @@ Panel {
       rows.push({
         providerId: pid,
         providerName: pid,
+        tierLabel: "",
         enabled: providerSettingEnabled(pid),
         showInBar: providerSettingShowInBar(pid),
         barRole: providerSettingBarRole(pid),
-        labelMode: providerSettingLabelMode(pid)
+        labelMode: providerSettingLabelMode(pid),
+        monthlyPriceUsd: usage.providerMonthlyPrice(pid)
       })
     }
     return Aggregate.applyProviderOrder(rows, usage.providerOrder)
@@ -2932,7 +2982,7 @@ Panel {
             readonly property bool viewEmpty: root.viewTab === "usage"
               ? !(root.ringWindows.length > 0 || todayTiles.visible || freeResetsCard.visible || resetTimelineCard.visible
                 || balanceSection.visible || limitsSection.visible || accountsCard.visible)
-              : root.viewTab === "activity" ? !(activityCard.visible || historyCard.visible)
+              : root.viewTab === "activity" ? !(activityCard.visible || historyCard.visible || projectsCard.visible)
               : root.viewTab === "models" ? !(tokenMixCard.visible || detailModelSection.visible)
               : !costSection.visible
             visible: !root.settingsOpen && !!root.provider && viewEmpty
@@ -3576,6 +3626,190 @@ Panel {
             }
           }
 
+          // ---------- Usage by project (local-first, opt-out in Display) --
+          BorderSurface {
+            id: projectsCard
+            opacity: root.viewFade
+            visible: root.viewTab === "activity" && !root.settingsOpen
+              && usage.projectTrackingEnabled && root.activeProjectRows.length > 0
+            width: parent.width
+            implicitHeight: projectsContent.implicitHeight + Style.space(28)
+            color: root.alpha(root.foreground, 0.035)
+            borderSpec: Border.flat(root.alpha(root.foreground, 0.12), 1)
+            radius: root.cardRadius
+
+            Column {
+              id: projectsContent
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              anchors.leftMargin: Style.space(14)
+              anchors.rightMargin: Style.space(14)
+              spacing: Style.space(10)
+
+              CardTitle {
+                width: parent.width
+                glyph: "󰉋"
+                text: "Projects"
+                note: root.activeProjectRows.length + " tracked"
+              }
+
+              Segmented {
+                visible: root.providers.length >= 2 && root.allProjectRows.length > 0
+                width: parent.width
+                options: [
+                  { value: "provider", label: root.provider ? root.provider.providerName : "Provider", tip: "Projects for the selected provider" },
+                  { value: "all", label: "All providers", tip: "Combined projects across all local providers" }
+                ]
+                current: root.projectScope
+                onPicked: function(value) { root.projectScope = value }
+              }
+
+              Repeater {
+                model: Math.min(12, root.activeProjectRows.length)
+
+                Column {
+                  id: projectRowItem
+                  required property int index
+                  readonly property var modelData: root.activeProjectRows[index] || ({})
+                  readonly property bool isOpen: root.expandedProjectName === String(modelData.project || "")
+                  width: projectsContent.width
+                  spacing: Style.space(6)
+
+                  Item {
+                    width: parent.width
+                    implicitHeight: projectRowTop.height + Style.space(5) + projectShareTrack.height
+
+                    MouseArea {
+                      anchors.fill: parent
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: {
+                        var pname = String(projectRowItem.modelData.project || "")
+                        root.expandedProjectName = root.expandedProjectName === pname ? "" : pname
+                      }
+                    }
+
+                    Item {
+                      id: projectRowTop
+                      width: parent.width
+                      height: projectNameText.implicitHeight
+
+                      Text {
+                        id: projectNameText
+                        text: String(projectRowItem.modelData.project || "unknown")
+                        textFormat: Text.PlainText
+                        color: root.foreground
+                        font.family: root.fontFamily
+                        font.pixelSize: Style.font.bodySmall
+                        font.bold: projectRowItem.isOpen
+                        elide: Text.ElideRight
+                        anchors.left: parent.left
+                        anchors.right: projectMetaText.left
+                        anchors.rightMargin: Style.space(8)
+                        anchors.verticalCenter: parent.verticalCenter
+                      }
+
+                      Text {
+                        id: projectMetaText
+                        text: usage.formatTokenCount(Number(projectRowItem.modelData.tokens || 0))
+                          + (projectRowItem.modelData.hasUsd ? " · " + root.formatUsd(projectRowItem.modelData.estimateUsd) : "")
+                        textFormat: Text.PlainText
+                        color: root.dim
+                        font.family: root.fontFamily
+                        font.pixelSize: Style.font.caption
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                      }
+                    }
+
+                    Rectangle {
+                      id: projectShareTrack
+                      anchors.left: parent.left
+                      anchors.right: parent.right
+                      anchors.bottom: parent.bottom
+                      height: Style.space(4)
+                      radius: height / 2
+                      color: root.track
+
+                      Rectangle {
+                        width: parent.width * root.clamp(Number(projectRowItem.modelData.share || 0), 0, 1)
+                        height: parent.height
+                        radius: height / 2
+                        color: projectRowItem.isOpen ? Commons.Color.accent : root.alpha(Commons.Color.accent, 0.7)
+                      }
+                    }
+                  }
+
+                  Column {
+                    visible: projectRowItem.isOpen
+                    width: parent.width
+                    spacing: Style.space(4)
+                    leftPadding: Style.space(8)
+
+                    Text {
+                      visible: (projectRowItem.modelData.providers || []).length > 1 || root.projectScope === "all"
+                      width: parent.width - Style.space(8)
+                      text: "Providers: " + (projectRowItem.modelData.providers || []).map(function(pr) {
+                        return pr.providerName + " (" + usage.formatTokenCount(pr.tokens)
+                          + (pr.estimateUsd >= 0 ? " · " + root.formatUsd(pr.estimateUsd) : "") + ")"
+                      }).join(", ")
+                      textFormat: Text.PlainText
+                      color: root.dim
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.caption
+                      wrapMode: Text.WordWrap
+                    }
+
+                    Text {
+                      visible: (projectRowItem.modelData.models || []).length > 0
+                      width: parent.width - Style.space(8)
+                      text: "Models: " + (projectRowItem.modelData.models || []).slice(0, 4).map(function(mr) {
+                        return usage.friendlyModelName(mr.model) + " (" + usage.formatTokenCount(mr.tokens) + ")"
+                      }).join(", ")
+                      textFormat: Text.PlainText
+                      color: root.dim
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.caption
+                      wrapMode: Text.WordWrap
+                    }
+
+                    Item {
+                      visible: (projectRowItem.modelData.recentDays || []).length > 0
+                      width: parent.width - Style.space(8)
+                      height: Style.space(22)
+
+                      Row {
+                        anchors.fill: parent
+                        spacing: Style.space(2)
+                        readonly property var days: projectRowItem.modelData.recentDays || []
+                        readonly property real peak: Math.max(1, Number(projectRowItem.modelData.peakDayTokens || 1))
+
+                        Repeater {
+                          model: Math.min(31, (projectRowItem.modelData.recentDays || []).length)
+
+                          Item {
+                            required property int index
+                            readonly property var dayData: (projectRowItem.modelData.recentDays || [])[index] || ({})
+                            width: Math.max(2, (parent.width - parent.spacing * Math.max(0, (projectRowItem.modelData.recentDays || []).length - 1)) / Math.max(1, (projectRowItem.modelData.recentDays || []).length))
+                            height: parent.height
+
+                            Rectangle {
+                              anchors.bottom: parent.bottom
+                              width: parent.width
+                              height: Math.max(2, parent.height * root.clamp(Number(parent.dayData.tokens || 0) / Math.max(1, Number(projectRowItem.modelData.peakDayTokens || 1)), 0, 1))
+                              radius: 1
+                              color: root.alpha(Commons.Color.accent, 0.75)
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+
           // ---------- Token usage by model ----------
           // Details starts with the useful accounting view. Price information
           // lives in the analytics card below, so this table stays about the
@@ -3663,6 +3897,442 @@ Panel {
             width: parent.width
             spacing: Style.space(12)
 
+            Segmented {
+              id: costPeriodSelector
+              visible: !!root.provider && !!root.cost
+              width: parent.width
+              options: CostAnalytics.PERIOD_OPTIONS
+              current: root.costPeriod
+              onPicked: function(value) {
+                root.costPeriod = value
+                root.editingSubscriptionPrice = false
+              }
+            }
+
+            BorderSurface {
+              id: costCustomRangeBar
+              visible: !!root.provider && !!root.cost && root.costPeriod === "custom"
+                && !!root.costSummary && root.costSummary.days.length > 0
+              width: parent.width
+              implicitHeight: costCustomRangeRow.implicitHeight + Style.space(16)
+              color: root.alpha(root.foreground, 0.03)
+              borderSpec: Border.flat(root.alpha(root.foreground, 0.12), 1)
+              radius: root.controlRadius
+
+              Row {
+                id: costCustomRangeRow
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: Style.space(10)
+                anchors.rightMargin: Style.space(10)
+                spacing: Style.space(8)
+
+                Row {
+                  width: (parent.width - parent.spacing) / 2
+                  spacing: Style.space(4)
+
+                  Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "From"
+                    color: root.dim
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.caption
+                  }
+
+                  Button {
+                    radius: root.controlRadius
+                    height: Style.space(24)
+                    text: "‹"
+                    bordered: true
+                    foreground: root.foreground
+                    fontFamily: root.fontFamily
+                    fontSize: Style.font.caption
+                    onClicked: root.stepCustomCostDate("start", -1)
+                  }
+
+                  Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.costPeriodSummary && root.costPeriodSummary.startDate ? root.costPeriodSummary.startDate : "—"
+                    textFormat: Text.PlainText
+                    color: root.foreground
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.caption
+                  }
+
+                  Button {
+                    radius: root.controlRadius
+                    height: Style.space(24)
+                    text: "›"
+                    bordered: true
+                    foreground: root.foreground
+                    fontFamily: root.fontFamily
+                    fontSize: Style.font.caption
+                    onClicked: root.stepCustomCostDate("start", 1)
+                  }
+                }
+
+                Row {
+                  width: (parent.width - parent.spacing) / 2
+                  spacing: Style.space(4)
+
+                  Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "To"
+                    color: root.dim
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.caption
+                  }
+
+                  Button {
+                    radius: root.controlRadius
+                    height: Style.space(24)
+                    text: "‹"
+                    bordered: true
+                    foreground: root.foreground
+                    fontFamily: root.fontFamily
+                    fontSize: Style.font.caption
+                    onClicked: root.stepCustomCostDate("end", -1)
+                  }
+
+                  Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.costPeriodSummary && root.costPeriodSummary.endDate ? root.costPeriodSummary.endDate : "—"
+                    textFormat: Text.PlainText
+                    color: root.foreground
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.caption
+                  }
+
+                  Button {
+                    radius: root.controlRadius
+                    height: Style.space(24)
+                    text: "›"
+                    bordered: true
+                    foreground: root.foreground
+                    fontFamily: root.fontFamily
+                    fontSize: Style.font.caption
+                    onClicked: root.stepCustomCostDate("end", 1)
+                  }
+                }
+              }
+            }
+
+            BorderSurface {
+              id: subscriptionValueCard
+              visible: !!root.provider && !!root.cost
+              width: parent.width
+              implicitHeight: subscriptionValueContent.implicitHeight + Style.space(28)
+              color: root.alpha(root.foreground, 0.035)
+              borderSpec: Border.flat(root.alpha(root.foreground, 0.12), 1)
+              radius: root.cardRadius
+
+              Column {
+                id: subscriptionValueContent
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: Style.space(14)
+                anchors.rightMargin: Style.space(14)
+                spacing: Style.space(10)
+
+                CardTitle {
+                  width: parent.width
+                  glyph: "󰄔"
+                  text: "Subscription value"
+                  note: root.costPeriodSummary ? root.costPeriodSummary.periodLabel : ""
+                }
+
+                Column {
+                  visible: !!root.subscriptionValueInfo && root.subscriptionValueInfo.hasPrice
+                  width: parent.width
+                  spacing: Style.space(8)
+
+                  Row {
+                    width: parent.width
+                    spacing: Style.space(10)
+
+                    Column {
+                      width: (parent.width - parent.spacing * 2) / 3
+                      spacing: Style.space(2)
+
+                      Text {
+                        text: root.subscriptionValueInfo && root.subscriptionValueInfo.isProrated ? "Prorated plan" : "Plan cost"
+                        color: root.dim
+                        font.family: root.fontFamily
+                        font.pixelSize: Style.font.caption
+                      }
+
+                      Text {
+                        text: root.subscriptionValueInfo && root.subscriptionValueInfo.hasPrice
+                          ? root.formatUsd(root.subscriptionValueInfo.periodPriceUsd) : "—"
+                        textFormat: Text.PlainText
+                        color: root.foreground
+                        font.family: root.fontFamily
+                        font.pixelSize: Style.font.body
+                        font.bold: true
+                      }
+                    }
+
+                    Column {
+                      width: (parent.width - parent.spacing * 2) / 3
+                      spacing: Style.space(2)
+
+                      Text {
+                        text: "API equivalent"
+                        color: root.dim
+                        font.family: root.fontFamily
+                        font.pixelSize: Style.font.caption
+                      }
+
+                      Text {
+                        text: root.costPeriodSummary && root.costPeriodSummary.hasPeriodData && root.subscriptionValueInfo
+                          ? root.formatUsd(root.subscriptionValueInfo.equivalentUsd) : "—"
+                        textFormat: Text.PlainText
+                        color: root.foreground
+                        font.family: root.fontFamily
+                        font.pixelSize: Style.font.body
+                        font.bold: true
+                      }
+                    }
+
+                    Column {
+                      width: (parent.width - parent.spacing * 2) / 3
+                      spacing: Style.space(2)
+
+                      Text {
+                        text: "Value recovered"
+                        color: root.dim
+                        font.family: root.fontFamily
+                        font.pixelSize: Style.font.caption
+                      }
+
+                      Text {
+                        readonly property real diff: root.subscriptionValueInfo ? Number(root.subscriptionValueInfo.differenceUsd || 0) : 0
+                        text: root.costPeriodSummary && root.costPeriodSummary.hasPeriodData && root.subscriptionValueInfo
+                          ? (diff >= 0 ? "+" : "-") + root.formatUsd(Math.abs(diff)) : "—"
+                        textFormat: Text.PlainText
+                        color: root.subscriptionValueInfo && root.subscriptionValueInfo.worthIt
+                          ? Commons.Color.accent : root.dim
+                        font.family: root.fontFamily
+                        font.pixelSize: Style.font.body
+                        font.bold: true
+                      }
+                    }
+                  }
+
+                  Rectangle {
+                    visible: !!root.costPeriodSummary && root.costPeriodSummary.hasPeriodData
+                      && !!root.subscriptionValueInfo && root.subscriptionValueInfo.recoveredPercent >= 0
+                    width: parent.width
+                    height: Style.space(6)
+                    radius: height / 2
+                    color: root.track
+
+                    Rectangle {
+                      width: parent.width * root.clamp(root.subscriptionValueInfo ? root.subscriptionValueInfo.recoveredPercent : 0, 0, 1)
+                      height: parent.height
+                      radius: height / 2
+                      color: root.subscriptionValueInfo && root.subscriptionValueInfo.worthIt
+                        ? Commons.Color.accent : root.alpha(root.foreground, 0.45)
+                    }
+                  }
+
+                  Item {
+                    width: parent.width
+                    implicitHeight: Math.max(recoveryLabel.implicitHeight, editPriceBtn.implicitHeight)
+
+                    Text {
+                      id: recoveryLabel
+                      anchors.left: parent.left
+                      anchors.right: editPriceBtn.left
+                      anchors.rightMargin: Style.space(8)
+                      anchors.verticalCenter: parent.verticalCenter
+                      text: {
+                        if (!root.costPeriodSummary || !root.costPeriodSummary.hasPeriodData)
+                          return "Daily cost history unavailable for this period."
+                        if (!root.subscriptionValueInfo || root.subscriptionValueInfo.recoveredPercent < 0)
+                          return root.subscriptionValueInfo && root.subscriptionValueInfo.monthlyPriceUsd === 0 ? "Free plan" : ""
+                        var pct = Math.round(root.subscriptionValueInfo.recoveredPercent * 100)
+                        return root.subscriptionValueInfo.worthIt
+                          ? pct + "% of subscription value recovered"
+                          : pct + "% recovered · API usage would currently be cheaper."
+                      }
+                      textFormat: Text.PlainText
+                      color: root.dim
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.caption
+                      wrapMode: Text.WordWrap
+                    }
+
+                    Button {
+                      id: editPriceBtn
+                      anchors.right: parent.right
+                      anchors.verticalCenter: parent.verticalCenter
+                      height: Style.space(24)
+                      radius: root.controlRadius
+                      text: root.editingSubscriptionPrice ? "Done" : "Edit price"
+                      bordered: true
+                      foreground: root.foreground
+                      fontFamily: root.fontFamily
+                      fontSize: Style.font.caption
+                      onClicked: {
+                        if (!root.editingSubscriptionPrice && root.providerMonthlyPriceUsd >= 0)
+                          costPriceInput.text = String(root.providerMonthlyPriceUsd)
+                        root.editingSubscriptionPrice = !root.editingSubscriptionPrice
+                      }
+                    }
+                  }
+
+                  Text {
+                    visible: !!root.subscriptionValueInfo && root.subscriptionValueInfo.projectedMonthUsd >= 0
+                    width: parent.width
+                    text: {
+                      if (!root.subscriptionValueInfo || root.subscriptionValueInfo.projectedMonthUsd < 0) return ""
+                      var proj = root.subscriptionValueInfo.projectedMonthUsd
+                      var pdiff = root.subscriptionValueInfo.projectedDifferenceUsd
+                      return "Projected month-end: " + root.formatUsd(proj)
+                        + " (" + (pdiff >= 0 ? "+" : "-") + root.formatUsd(Math.abs(pdiff)) + " vs plan)"
+                    }
+                    textFormat: Text.PlainText
+                    color: root.dim
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.caption
+                    wrapMode: Text.WordWrap
+                  }
+                }
+
+                Column {
+                  visible: !root.subscriptionValueInfo || !root.subscriptionValueInfo.hasPrice
+                  width: parent.width
+                  spacing: Style.space(8)
+
+                  Text {
+                    width: parent.width
+                    text: "Set your monthly subscription price to see whether this plan pays for itself."
+                    color: root.dim
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.caption
+                    wrapMode: Text.WordWrap
+                  }
+
+                  Flow {
+                    width: parent.width
+                    spacing: Style.space(8)
+
+                    Button {
+                      visible: !!root.providerSuggestedPrice
+                      height: Style.space(28)
+                      radius: root.controlRadius
+                      text: root.providerSuggestedPrice
+                        ? "Use " + root.formatUsd(root.providerSuggestedPrice.priceUsd) + "/mo (" + root.providerSuggestedPrice.planLabel + ")"
+                        : ""
+                      selected: true
+                      bordered: true
+                      foreground: root.foreground
+                      fontFamily: root.fontFamily
+                      fontSize: Style.font.caption
+                      onClicked: {
+                        if (root.provider && root.providerSuggestedPrice)
+                          usage.setProviderMonthlyPrice(root.provider.providerId, root.providerSuggestedPrice.priceUsd)
+                      }
+                    }
+
+                    Button {
+                      height: Style.space(28)
+                      radius: root.controlRadius
+                      text: root.editingSubscriptionPrice ? "Cancel" : "Set custom price"
+                      bordered: true
+                      foreground: root.foreground
+                      fontFamily: root.fontFamily
+                      fontSize: Style.font.caption
+                      onClicked: {
+                        if (!root.editingSubscriptionPrice) costPriceInput.text = ""
+                        root.editingSubscriptionPrice = !root.editingSubscriptionPrice
+                      }
+                    }
+                  }
+                }
+
+                Row {
+                  visible: root.editingSubscriptionPrice
+                  width: parent.width
+                  spacing: Style.space(8)
+
+                  Rectangle {
+                    width: parent.width - saveCostPriceBtn.width - clearCostPriceBtn.width - parent.spacing * 2
+                    height: Style.space(30)
+                    radius: root.controlRadius
+                    color: root.alpha(root.foreground, 0.06)
+                    border.width: 1
+                    border.color: costPriceInput.activeFocus ? Commons.Color.accent : root.alpha(root.foreground, 0.2)
+
+                    TextInput {
+                      id: costPriceInput
+                      anchors.fill: parent
+                      anchors.leftMargin: Style.space(10)
+                      anchors.rightMargin: Style.space(10)
+                      verticalAlignment: TextInput.AlignVCenter
+                      clip: true
+                      color: root.foreground
+                      selectionColor: root.alpha(Commons.Color.accent, 0.4)
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.bodySmall
+                      maximumLength: 12
+                      onAccepted: {
+                        if (root.provider) usage.setProviderMonthlyPrice(root.provider.providerId, costPriceInput.text)
+                        root.editingSubscriptionPrice = false
+                      }
+
+                      Text {
+                        visible: costPriceInput.text === "" && !costPriceInput.activeFocus
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: root.providerSuggestedPrice
+                          ? "Monthly USD (e.g. " + root.providerSuggestedPrice.priceUsd + ")"
+                          : "Monthly USD (e.g. 20)"
+                        color: root.dim
+                        font.family: root.fontFamily
+                        font.pixelSize: Style.font.bodySmall
+                      }
+                    }
+                  }
+
+                  Button {
+                    id: saveCostPriceBtn
+                    height: Style.space(30)
+                    radius: root.controlRadius
+                    text: "Save"
+                    selected: true
+                    bordered: true
+                    foreground: root.foreground
+                    fontFamily: root.fontFamily
+                    fontSize: Style.font.caption
+                    onClicked: {
+                      if (root.provider) usage.setProviderMonthlyPrice(root.provider.providerId, costPriceInput.text)
+                      root.editingSubscriptionPrice = false
+                    }
+                  }
+
+                  Button {
+                    id: clearCostPriceBtn
+                    height: Style.space(30)
+                    radius: root.controlRadius
+                    text: "Clear"
+                    enabled: root.providerMonthlyPriceUsd >= 0
+                    bordered: true
+                    foreground: root.foreground
+                    fontFamily: root.fontFamily
+                    fontSize: Style.font.caption
+                    onClicked: {
+                      if (root.provider) usage.setProviderMonthlyPrice(root.provider.providerId, null)
+                      costPriceInput.text = ""
+                      root.editingSubscriptionPrice = false
+                    }
+                  }
+                }
+              }
+            }
+
             BorderSurface {
               id: costValueCard
               visible: !!root.provider
@@ -3685,19 +4355,52 @@ Panel {
                   width: parent.width
                   glyph: "󰄔"
                   text: "At API prices"
-                  note: root.cost ? root.costPeriodLabel(root.cost.period) : ""
+                  note: root.cost
+                    ? (root.costPeriod === "all"
+                        ? root.costPeriodLabel(root.cost.period)
+                        : (root.costPeriodSummary ? root.costPeriodSummary.periodLabel : ""))
+                    : ""
+                }
+
+                Column {
+                  visible: !!root.cost && !!root.costPeriodSummary && !root.costPeriodSummary.hasPeriodData
+                  width: parent.width
+                  spacing: Style.space(8)
+
+                  Text {
+                    width: parent.width
+                    text: "Daily cost history is not available for " + String(root.provider ? root.provider.providerName : "this provider") + "."
+                    textFormat: Text.PlainText
+                    color: root.dim
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.caption
+                    wrapMode: Text.WordWrap
+                  }
+
+                  Button {
+                    height: Style.space(26)
+                    radius: root.controlRadius
+                    text: "Show full period"
+                    bordered: true
+                    foreground: root.foreground
+                    fontFamily: root.fontFamily
+                    fontSize: Style.font.caption
+                    onClicked: root.costPeriod = "all"
+                  }
                 }
 
                 // The figure, and the pace it works out to.
                 Column {
-                  visible: !!root.cost
+                  visible: !!root.cost && (!root.costPeriodSummary || root.costPeriodSummary.hasPeriodData)
                   width: parent.width
                   spacing: Style.space(4)
 
                   Text {
                     id: costFigure
                     width: Math.min(parent.width, implicitWidth)
-                    text: root.cost ? root.formatUsd(root.cost.estimateUsd) : "—"
+                    text: root.cost
+                      ? root.formatUsd(root.costPeriodSummary ? root.costPeriodSummary.totalUsd : root.cost.estimateUsd)
+                      : "—"
                     textFormat: Text.PlainText
                     color: root.foreground
                     font.family: root.fontFamily
@@ -3721,12 +4424,13 @@ Panel {
 
                   Flow {
                     id: costPace
-                    visible: !!root.costSummary && root.costSummary.hasDailyAverage
+                    visible: !!root.costPeriodSummary && root.costPeriodSummary.hasDailyAverage
+                      && !!root.costSummary && root.costSummary.hasDailyAverage
                     width: parent.width
                     spacing: Style.space(4)
 
                     Text {
-                      text: root.costSummary ? root.formatUsd(root.costSummary.averageDailyUsd) : ""
+                      text: root.costPeriodSummary ? root.formatUsd(root.costPeriodSummary.averageDailyUsd) : ""
                       textFormat: Text.PlainText
                       color: root.foreground
                       font.family: root.fontFamily
@@ -3742,7 +4446,7 @@ Panel {
                     }
 
                     Text {
-                      text: root.costSummary ? root.formatUsd(root.costSummary.averageDailyUsd * 30) : ""
+                      text: root.costPeriodSummary ? root.formatUsd(root.costPeriodSummary.averageDailyUsd * 30) : ""
                       textFormat: Text.PlainText
                       color: root.foreground
                       font.family: root.fontFamily
@@ -3809,8 +4513,8 @@ Panel {
                     id: costDailyChart
                     width: parent.width
                     height: Style.space(72)
-                    readonly property real peak: root.costSummary
-                      ? Math.max(0, Number(root.costSummary.dailyPeakUsd || 0)) : 0
+                    readonly property real peak: root.costPeriodSummary
+                      ? Math.max(0, Number(root.costPeriodSummary.dailyPeakUsd || 0)) : 0
                     readonly property real slot: width / Math.max(1, root.costDailyRows.length)
 
                     Rectangle {
@@ -3893,12 +4597,29 @@ Panel {
                   width: parent.width
                   spacing: Style.space(6)
 
-                  Text {
-                    text: "By model"
-                    color: root.foreground
-                    font.family: root.fontFamily
-                    font.pixelSize: Style.font.bodySmall
-                    font.bold: true
+                  Item {
+                    width: parent.width
+                    implicitHeight: costModelTitle.implicitHeight
+
+                    Text {
+                      id: costModelTitle
+                      text: "By model"
+                      color: root.foreground
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.bodySmall
+                      font.bold: true
+                    }
+
+                    Text {
+                      anchors.right: parent.right
+                      anchors.verticalCenter: costModelTitle.verticalCenter
+                      visible: root.costPeriod !== "all" && !!root.cost
+                      text: root.cost ? root.costPeriodLabel(root.cost.period) : ""
+                      textFormat: Text.PlainText
+                      color: root.dim
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.caption
+                    }
                   }
 
                   Item {
@@ -4132,6 +4853,95 @@ Panel {
                         Behavior on width {
                           NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
                         }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+
+            BorderSurface {
+              id: costProjectCard
+              readonly property var pricedProjects: root.activeProjectRows.filter(function(r) { return r.hasUsd })
+              visible: usage.projectTrackingEnabled && pricedProjects.length > 0
+              width: parent.width
+              implicitHeight: costProjectContent.implicitHeight + Style.space(28)
+              color: root.alpha(root.foreground, 0.035)
+              borderSpec: Border.flat(root.alpha(root.foreground, 0.12), 1)
+              radius: root.cardRadius
+
+              Column {
+                id: costProjectContent
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: Style.space(14)
+                anchors.rightMargin: Style.space(14)
+                spacing: Style.space(10)
+
+                CardTitle {
+                  width: parent.width
+                  glyph: "󰉋"
+                  text: "By project"
+                  note: root.projectScope === "all" ? "all providers" : (root.provider ? root.provider.providerName : "")
+                }
+
+                Repeater {
+                  model: Math.min(8, costProjectCard.pricedProjects.length)
+
+                  Item {
+                    id: costProjectRow
+                    required property int index
+                    readonly property var modelData: costProjectCard.pricedProjects[index] || ({})
+                    width: costProjectContent.width
+                    implicitHeight: costProjTop.height + Style.space(5) + costProjTrack.height
+
+                    Item {
+                      id: costProjTop
+                      width: parent.width
+                      height: costProjName.implicitHeight
+
+                      Text {
+                        id: costProjName
+                        text: String(costProjectRow.modelData.project || "unknown")
+                        textFormat: Text.PlainText
+                        color: root.foreground
+                        font.family: root.fontFamily
+                        font.pixelSize: Style.font.bodySmall
+                        elide: Text.ElideRight
+                        anchors.left: parent.left
+                        anchors.right: costProjValue.left
+                        anchors.rightMargin: Style.space(8)
+                        anchors.verticalCenter: parent.verticalCenter
+                      }
+
+                      Text {
+                        id: costProjValue
+                        text: root.formatUsd(costProjectRow.modelData.estimateUsd)
+                        textFormat: Text.PlainText
+                        color: root.foreground
+                        font.family: root.fontFamily
+                        font.pixelSize: Style.font.bodySmall
+                        font.bold: true
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                      }
+                    }
+
+                    Rectangle {
+                      id: costProjTrack
+                      anchors.left: parent.left
+                      anchors.right: parent.right
+                      anchors.bottom: parent.bottom
+                      height: Style.space(4)
+                      radius: height / 2
+                      color: root.track
+
+                      Rectangle {
+                        width: parent.width * root.clamp(Number(costProjectRow.modelData.usdShare || 0), 0, 1)
+                        height: parent.height
+                        radius: height / 2
+                        color: root.alpha(Commons.Color.accent, 0.75)
                       }
                     }
                   }
@@ -4412,6 +5222,92 @@ Panel {
                           options: providerSettingsList.labelModeOptions
                           current: providerSettingsRow.modelData.labelMode
                           onPicked: function(value) { usage.setProviderLabelMode(providerSettingsRow.modelData.providerId, value) }
+                        }
+                      }
+                    }
+
+                    Item {
+                      visible: providerSettingsRow.modelData.enabled
+                      width: parent.width
+                      implicitHeight: Math.max(Style.space(28), monthlyPlanLabel.implicitHeight)
+                      readonly property var suggested: CostAnalytics.suggestedMonthlyPrice(providerSettingsRow.modelData)
+
+                      Text {
+                        id: monthlyPlanLabel
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Monthly plan ($)"
+                        color: root.dim
+                        font.family: root.fontFamily
+                        font.pixelSize: Style.font.caption
+                      }
+
+                      Row {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: Style.space(6)
+
+                        Rectangle {
+                          width: Style.space(76)
+                          height: Style.space(26)
+                          radius: root.controlRadius
+                          color: root.alpha(root.foreground, 0.06)
+                          border.width: 1
+                          border.color: providerPriceInput.activeFocus ? Commons.Color.accent : root.alpha(root.foreground, 0.18)
+
+                          TextInput {
+                            id: providerPriceInput
+                            anchors.fill: parent
+                            anchors.leftMargin: Style.space(8)
+                            anchors.rightMargin: Style.space(8)
+                            verticalAlignment: TextInput.AlignVCenter
+                            clip: true
+                            text: providerSettingsRow.modelData.monthlyPriceUsd >= 0
+                              ? String(providerSettingsRow.modelData.monthlyPriceUsd) : ""
+                            color: root.foreground
+                            selectionColor: root.alpha(Commons.Color.accent, 0.4)
+                            font.family: root.fontFamily
+                            font.pixelSize: Style.font.caption
+                            maximumLength: 10
+                            onAccepted: usage.setProviderMonthlyPrice(providerSettingsRow.modelData.providerId, providerPriceInput.text)
+
+                            Text {
+                              visible: providerPriceInput.text === "" && !providerPriceInput.activeFocus
+                              anchors.verticalCenter: parent.verticalCenter
+                              text: parent.parent.parent.parent.suggested
+                                ? String(parent.parent.parent.parent.suggested.priceUsd)
+                                : "Optional"
+                              color: root.dim
+                              font.family: root.fontFamily
+                              font.pixelSize: Style.font.caption
+                            }
+                          }
+                        }
+
+                        Button {
+                          height: Style.space(26)
+                          radius: root.controlRadius
+                          text: "Save"
+                          bordered: true
+                          foreground: root.foreground
+                          fontFamily: root.fontFamily
+                          fontSize: Style.font.caption
+                          onClicked: usage.setProviderMonthlyPrice(providerSettingsRow.modelData.providerId, providerPriceInput.text)
+                        }
+
+                        Button {
+                          visible: providerSettingsRow.modelData.monthlyPriceUsd >= 0
+                          height: Style.space(26)
+                          radius: root.controlRadius
+                          text: "Clear"
+                          bordered: true
+                          foreground: root.foreground
+                          fontFamily: root.fontFamily
+                          fontSize: Style.font.caption
+                          onClicked: {
+                            providerPriceInput.text = ""
+                            usage.setProviderMonthlyPrice(providerSettingsRow.modelData.providerId, null)
+                          }
                         }
                       }
                     }
@@ -4935,6 +5831,14 @@ Panel {
                     description: "Start every opening on the Activity view (calendar and trend) instead of Usage."
                     checked: usage.openInDetailedView
                     onToggled: usage.setOpenInDetailedView(!usage.openInDetailedView)
+                  }
+
+                  SettingToggle {
+                    width: parent.width
+                    title: "Track usage by project"
+                    description: "Attribute local Claude and Codex transcript usage to project names. Never stores paths, prompts, or synced data."
+                    checked: usage.projectTrackingEnabled
+                    onToggled: usage.setProjectTrackingEnabled(!usage.projectTrackingEnabled)
                   }
                 }
               }

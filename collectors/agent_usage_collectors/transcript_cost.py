@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .daily_usage import take_daily_usage
+from .project_usage import collect_project_usage
 
 
 def helper_path() -> Path | None:
@@ -81,8 +82,11 @@ def decorate(record: dict[str, Any], provider: str, period: str) -> dict[str, An
     # Internal hand-off from the compatibility readers: always taken off the
     # record (it is not part of the collector contract), and only used here.
     daily = take_daily_usage(record)
+    project_entries, project_model_usage = collect_project_usage(provider)
     helper = helper_path()
     if helper is None:
+        if project_entries:
+            record["projectUsage"] = project_entries
         return record
     payload = {
         "provider": provider,
@@ -92,6 +96,8 @@ def decorate(record: dict[str, Any], provider: str, period: str) -> dict[str, An
     }
     if daily:
         payload["dailyModelUsage"] = daily
+    if project_model_usage:
+        payload["projectModelUsage"] = project_model_usage
     try:
         result = subprocess.run(
             [str(helper)], input=json.dumps(payload), text=True, capture_output=True,
@@ -101,8 +107,19 @@ def decorate(record: dict[str, Any], provider: str, period: str) -> dict[str, An
         cost = calculated.get("cost") if isinstance(calculated, dict) else None
         if isinstance(cost, dict):
             record["cost"] = cost
+            if project_entries:
+                usd_by_project = {
+                    str(row.get("project") or ""): float(row.get("usd") or 0)
+                    for row in (cost.get("byProject") or [])
+                    if isinstance(row, dict)
+                }
+                for entry in project_entries:
+                    if entry["project"] in usd_by_project:
+                        entry["estimateUsd"] = usd_by_project[entry["project"]]
     except (OSError, subprocess.SubprocessError, ValueError, json.JSONDecodeError):
         # A cost estimate is additive: never hide the base collector's usage
         # record merely because the optional local bridge was unavailable.
         pass
+    if project_entries:
+        record["projectUsage"] = project_entries
     return record
