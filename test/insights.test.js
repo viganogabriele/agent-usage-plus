@@ -3,11 +3,29 @@
 const test = require("node:test")
 const assert = require("node:assert/strict")
 const Insights = require("../logic/insights.js")
+const { formatDuration } = require("../logic/format.js")
 
 const HOUR = 3600 * 1000
 const DAY = 24 * HOUR
 const now = Date.parse("2026-11-25T12:00:00Z")
 const iso = (ms) => new Date(ms).toISOString()
+
+test("quotaSummary omits unsupported forecasts and expired readings", () => {
+  const reading = { percent: 0.3 }
+  assert.equal(Insights.quotaSummary(null, false, "ok", null, formatDuration), "")
+  assert.equal(Insights.quotaSummary(reading, false, "ok", null, formatDuration), "")
+  assert.equal(Insights.quotaSummary({ percent: 1 }, true, "critical", null, formatDuration), "")
+  assert.equal(Insights.quotaSummary(reading, false, "warn", null, formatDuration), "Approaching limit")
+})
+
+test("quotaSummary distinguishes a forecast from a measured limit", () => {
+  const reading = { percent: 0.8, title: "Session", resetAt: iso(now + 3 * HOUR) }
+  const pace = Insights.windowPace(reading, now)
+  assert.equal(Insights.quotaSummary(reading, false, "warn", pace, formatDuration), "Projected limit in 30m")
+  const overdue = { runsOutInMs: 0 }
+  assert.equal(Insights.quotaSummary(reading, false, "warn", overdue, formatDuration), "Limit may have been reached")
+  assert.equal(Insights.quotaSummary({ percent: 1 }, false, "critical", overdue, formatDuration), "Limit reached")
+})
 
 test("quotaRingWindows: Session stays first when its reset is absent or later than Weekly", () => {
   const weekly = { title: "Weekly", percent: 0.93, resetAt: iso(now + DAY) }
