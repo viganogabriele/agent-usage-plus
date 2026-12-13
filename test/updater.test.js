@@ -196,6 +196,32 @@ test("installer never writes through a linked data directory or links inside an 
   assert.deepEqual(fs.readdirSync(data), ["agent-usage-plus-collectors"])
 })
 
+test("installer preserves the previous package when replacement and rollback fail", t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "agent-usage-install-rollback-"))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  const data = path.join(root, "data")
+  const installed = path.join(data, "agent-usage-plus-collectors")
+  const bin = path.join(root, "bin")
+  fs.mkdirSync(installed, { recursive: true })
+  fs.mkdirSync(bin)
+  fs.writeFileSync(path.join(installed, "previous"), "previous contents\n")
+  const realMv = execFileSync("sh", ["-c", "command -v mv"], { encoding: "utf8" }).trim()
+  executable(path.join(bin, "mv"), 'if [[ $4 == "$PACKAGE_DESTINATION" ]]; then exit 1; fi\nexec "$REAL_MV" "$@"')
+  const env = {
+    ...process.env,
+    XDG_DATA_HOME: data,
+    PATH: `${bin}:${process.env.PATH}`,
+    PACKAGE_DESTINATION: installed,
+    REAL_MV: realMv,
+  }
+
+  assert.throws(() => execFileSync("bash", [installer], { env, stdio: "pipe" }), /Previous collectors install preserved at/)
+  const entries = fs.readdirSync(data)
+  assert.equal(entries.length, 1)
+  assert.match(entries[0], /^\.agent-usage-plus-collectors\.old\./)
+  assert.equal(fs.readFileSync(path.join(data, entries[0], "package", "previous"), "utf8"), "previous contents\n")
+})
+
 test("transcript-cost install changes nothing when any target is refused", t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "agent-usage-install-cost-"))
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))

@@ -127,9 +127,16 @@ fi
 mkdir -p -- "$data_parent"
 staging=$(mktemp -d -- "$data_parent/.agent-usage-plus-collectors.new.XXXXXX")
 previous=""
+package_installed=false
 cleanup() {
   [[ -n $staging && -d $staging ]] && rm -rf -- "$staging"
-  [[ -n $previous && -d $previous ]] && rm -rf -- "$previous"
+  if [[ -n $previous && -d $previous ]]; then
+    if $package_installed || [[ ! -e $previous/package ]]; then
+      rm -rf -- "$previous"
+    else
+      printf 'Previous collectors install preserved at %s\n' "$previous/package" >&2
+    fi
+  fi
   return 0
 }
 trap cleanup EXIT
@@ -139,24 +146,27 @@ cp -a -- "$source_root/agent_usage_collectors/." "$build_root/agent_usage_collec
 cp -a -- "$source_root/bin/." "$build_root/bin/"
 cp -a -- "$(dirname "$source_root")/scripts/calculate-api-cost" "$build_root/scripts/"
 cp -a -- "$(dirname "$source_root")/logic/cost.js" "$(dirname "$source_root")/logic/api-price-catalogue.js" "$build_root/logic/"
-chmod 0755 "$build_root/bin/agent-usage-plus-collectors" "$build_root/bin/agent-usage-plus-accounts" "$build_root/bin/omarchy-agent-usage-openrouter" "$build_root/bin/omarchy-agent-usage-deepseek" "$build_root/bin/omarchy-agent-usage-xai" "$build_root/bin/omarchy-agent-usage-zai" "$build_root/bin/omarchy-agent-usage-gemini" "$build_root/bin/omarchy-agent-usage-cursor" "$build_root/bin/omarchy-agent-usage-devin" "$build_root/bin/omarchy-agent-usage-kimi" "$build_root/bin/omarchy-agent-usage-opencode-go" "$build_root/bin/omarchy-agent-usage-agy" "$build_root/bin/omarchy-agent-usage-claude-cost" "$build_root/bin/omarchy-agent-usage-codex-cost" "$build_root/scripts/calculate-api-cost"
-chmod 0755 "$build_root/bin/agent-usage-plus-update"
-chmod 0755 "$build_root/bin/omarchy-agent-usage-codex-compat" "$build_root/bin/omarchy-agent-usage-claude-compat" "$build_root/bin/omarchy-agent-usage-update"
-chmod 0755 -- "$build_root"
 if [[ -n $(find "$build_root" -type l -print -quit) ]]; then
   echo "Refusing to install: the package source contains a symbolic link" >&2
   exit 1
 fi
+chmod 0755 "$build_root/bin/agent-usage-plus-collectors" "$build_root/bin/agent-usage-plus-accounts" "$build_root/bin/omarchy-agent-usage-openrouter" "$build_root/bin/omarchy-agent-usage-deepseek" "$build_root/bin/omarchy-agent-usage-xai" "$build_root/bin/omarchy-agent-usage-zai" "$build_root/bin/omarchy-agent-usage-gemini" "$build_root/bin/omarchy-agent-usage-cursor" "$build_root/bin/omarchy-agent-usage-devin" "$build_root/bin/omarchy-agent-usage-kimi" "$build_root/bin/omarchy-agent-usage-opencode-go" "$build_root/bin/omarchy-agent-usage-agy" "$build_root/bin/omarchy-agent-usage-claude-cost" "$build_root/bin/omarchy-agent-usage-codex-cost" "$build_root/scripts/calculate-api-cost"
+chmod 0755 "$build_root/bin/agent-usage-plus-update"
+chmod 0755 "$build_root/bin/omarchy-agent-usage-codex-compat" "$build_root/bin/omarchy-agent-usage-claude-compat" "$build_root/bin/omarchy-agent-usage-update"
+chmod 0755 -- "$build_root"
 
 if [[ -d $data_root ]]; then
   previous=$(mktemp -d -- "$data_parent/.agent-usage-plus-collectors.old.XXXXXX")
   mv -T -- "$data_root" "$previous/package"
 fi
 if ! mv -T -- "$build_root" "$data_root"; then
-  [[ -n $previous ]] && mv -T -- "$previous/package" "$data_root"
   echo "Could not install into $data_root" >&2
+  if [[ -n $previous ]] && mv -T -- "$previous/package" "$data_root"; then
+    echo "Restored the previous collectors install" >&2
+  fi
   exit 1
 fi
+package_installed=true
 
 if $codex_cli_compat; then
   mkdir -p "$user_bin"

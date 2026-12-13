@@ -75,6 +75,12 @@ class CollectorParsingTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "too large"):
                 request_json("https://provider.example/usage")
 
+        depth = 20_000
+        deeply_nested = Response(b'{"data":' + b"[" * depth + b"]" * depth + b"}")
+        with patch("agent_usage_collectors.common.urlopen", return_value=deeply_nested):
+            with self.assertRaisesRegex(ValueError, "nested too deeply"):
+                request_json("https://provider.example/usage")
+
     def test_every_companion_collector_reports_missing_auth_without_network(self) -> None:
         with (
             patch.object(openrouter, "find_key", return_value=None),
@@ -299,6 +305,19 @@ class CollectorParsingTests(unittest.TestCase):
                 record = endpoint_problem(base_record("x", "X", "X"), "X down", "help")
         self.assertEqual(record["limits"], [])
         self.assertNotIn("balance", record)
+
+    def test_bad_cached_reading_preserves_the_endpoint_error(self) -> None:
+        nested = b"[" * 20_000 + b"]" * 20_000
+        oversized = b'{"limits":[{"percent":42}]}' + b" " * MAX_RESPONSE_BYTES
+        with tempfile.TemporaryDirectory() as state_home:
+            usage = Path(state_home) / "omarchy" / "agents" / "usage"
+            usage.mkdir(parents=True)
+            for content in (nested, oversized):
+                with self.subTest(size=len(content)), patch.dict(os.environ, {"XDG_STATE_HOME": state_home}):
+                    (usage / "x.json").write_bytes(content)
+                    record = endpoint_problem(base_record("x", "X", "X"), "X down", "help")
+                    self.assertEqual(record["limits"], [])
+                    self.assertEqual(record["usageStatusText"], "X down")
 
     @patch.dict("os.environ", {"AGENT_USAGE_PLUS_PROJECT_TRACKING": "0"})
     def test_transcript_cost_decorator_uses_complete_known_model_pricing(self) -> None:

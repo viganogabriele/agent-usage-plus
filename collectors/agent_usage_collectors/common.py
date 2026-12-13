@@ -97,8 +97,12 @@ def _carry_forward_stale_data(record: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(agent_id, str) or not agent_id:
         return record
     try:
-        previous = json.loads((usage_dir() / f"{agent_id}.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        with (usage_dir() / f"{agent_id}.json").open("rb") as handle:
+            raw = handle.read(MAX_RESPONSE_BYTES)
+        if len(raw) >= MAX_RESPONSE_BYTES:
+            return record
+        previous = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError, RecursionError):
         return record
     if not isinstance(previous, dict):
         return record
@@ -161,7 +165,10 @@ def request_json(
         raw_response = response.read(MAX_RESPONSE_BYTES + 1)
         if len(raw_response) > MAX_RESPONSE_BYTES:
             raise ValueError("provider response is too large")
-        payload = json.loads(raw_response.decode("utf-8"))
+        try:
+            payload = json.loads(raw_response.decode("utf-8"))
+        except RecursionError:
+            raise ValueError("provider response is nested too deeply") from None
     if not isinstance(payload, dict):
         raise ValueError("provider returned a JSON value other than an object")
     return payload
