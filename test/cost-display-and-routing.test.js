@@ -125,10 +125,8 @@ test("cost view includes selectable usage periods and subscription value analyti
   assert.match(source, /id: costPeriodSelector/)
   assert.match(source, /id: costCustomRangeBar/)
   assert.match(source, /id: subscriptionValueCard/)
-  assert.match(source, /text: "Subscription value"/)
-  assert.match(source, /text: "Value recovered"/)
-  assert.match(source, /API usage would currently be cheaper/)
-  assert.match(source, /Projected month-end:/)
+  assert.match(source, /root\.shortHistoryDate\(plan\.reachedOn\)/)
+  assert.doesNotMatch(source, /Value recovered|subscription value recovered/)
 })
 
 test("details expansion animates popup height to avoid a re-anchor snap", () => {

@@ -203,52 +203,29 @@ test("suggestedMonthlyPrice returns tier-aware defaults for subscription provide
   )
 })
 
-test("subscriptionValue calculates net difference, recovery %, proration, and month-end projection", () => {
-  const ahead = CostAnalytics.subscriptionValue({
-    periodId: "month",
-    totalUsd: 183.42,
-    spanDays: 15,
-    daysInMonth: 30,
-    projectedMonthUsd: 366.84,
+test("plan comparison finds the first day cumulative API estimates reach the monthly price", () => {
+  const period = CostAnalytics.periodSummary({ byDay: [
+    { date: "2026-12-05", usd: 9 },
+    { date: "2026-11-30", usd: 80 },
+    { date: "2026-12-03", usd: 11 },
+    { date: "2026-12-06", usd: 170.78 },
+    { date: "2026-12-12", usd: 100 }
+  ] }, null, "month", { now: new Date(2026, 11, 8) })
+  assert.equal(CostAnalytics.subscriptionValue(period, 20).reachedOn, "2026-12-05")
+  assert.equal(CostAnalytics.subscriptionValue(period, 200).reachedOn, "")
+  assert.equal(CostAnalytics.subscriptionValue(period, 0).reachedOn, "")
+  assert.equal(CostAnalytics.subscriptionValue(period, null).hasPrice, false)
+  assert.equal(CostAnalytics.subscriptionValue({ periodId: "all" }, 20).hasPrice, false)
+  assert.ok(Math.abs(period.projectedMonthUsd - 190.78 * 31 / 8) < 1e-9)
+})
+
+test("short periods use the prorated price without claiming a monthly crossing", () => {
+  const plan = CostAnalytics.subscriptionValue({
+    periodId: "week", spanDays: 7, daysInMonth: 30, days: [{ date: "2026-12-01", usd: 200 }]
   }, 100)
-
-  assert.equal(ahead.hasPrice, true)
-  assert.equal(ahead.isProrated, false)
-  assert.equal(ahead.periodPriceUsd, 100)
-  assert.ok(Math.abs(ahead.differenceUsd - 83.42) < 1e-9)
-  assert.ok(Math.abs(ahead.recoveredPercent - 1.8342) < 1e-9)
-  assert.equal(ahead.worthIt, true)
-  assert.equal(ahead.verdict, "ahead")
-  assert.ok(Math.abs(ahead.projectedDifferenceUsd - 266.84) < 1e-9)
-
-  const behind = CostAnalytics.subscriptionValue({
-    periodId: "month",
-    totalUsd: 6.80,
-    spanDays: 15,
-    daysInMonth: 30,
-    projectedMonthUsd: 13.60,
-  }, 20)
-
-  assert.equal(behind.worthIt, false)
-  assert.equal(behind.verdict, "behind")
-  assert.ok(Math.abs(behind.differenceUsd - (-13.20)) < 1e-9)
-  assert.ok(Math.abs(behind.recoveredPercent - 0.34) < 1e-9)
-
-  const prorated = CostAnalytics.subscriptionValue({
-    periodId: "week",
-    totalUsd: 30,
-    spanDays: 7,
-    daysInMonth: 30,
-    projectedMonthUsd: 120,
-  }, 100)
-
-  assert.equal(prorated.isProrated, true)
-  assert.ok(Math.abs(prorated.periodPriceUsd - (100 * 7 / 30)) < 1e-9)
-  assert.equal(prorated.worthIt, true)
-
-  const unset = CostAnalytics.subscriptionValue({ periodId: "month", totalUsd: 50 }, -1)
-  assert.equal(unset.hasPrice, false)
-  assert.equal(unset.verdict, "no-price")
+  assert.equal(plan.isProrated, true)
+  assert.ok(Math.abs(plan.periodPriceUsd - 100 * 7 / 30) < 1e-9)
+  assert.equal(plan.reachedOn, "")
 })
 
 test("allProviderProjectRows combines projects across providers with shares, models, and recentDays", () => {

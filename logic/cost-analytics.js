@@ -300,16 +300,6 @@ function periodSummary(cost, provider, periodId, options) {
   var mode = String(periodId || "all")
   var base = summary(cost, provider)
   var daysInMonth = daysInMonthFor(now)
-  var monthPrefix = now.getFullYear() + "-" + pad2(now.getMonth() + 1) + "-"
-  var monthToDateUsd = 0
-  for (var m = 0; m < base.days.length; m++) {
-    if (base.days[m].date.indexOf(monthPrefix) === 0) monthToDateUsd += base.days[m].usd
-  }
-  var dayOfMonth = Math.max(1, now.getDate())
-  var projectedMonthUsd = monthToDateUsd > 0
-    ? (monthToDateUsd / dayOfMonth) * daysInMonth
-    : (base.hasDailyAverage ? base.averageDailyUsd * daysInMonth : -1)
-
   if (mode === "all" || (mode !== "today" && mode !== "week" && mode !== "month" && mode !== "custom")) {
     return {
       periodId: "all",
@@ -324,7 +314,7 @@ function periodSummary(cost, provider, periodId, options) {
       hasDailyAverage: base.hasDailyAverage,
       spanDays: base.dailyActiveDays,
       daysInMonth: daysInMonth,
-      projectedMonthUsd: projectedMonthUsd,
+      projectedMonthUsd: -1,
       models: base.models,
       coverage: base.coverage,
       totalTokens: base.totalTokens,
@@ -357,7 +347,7 @@ function periodSummary(cost, provider, periodId, options) {
       hasDailyAverage: false,
       spanDays: bounds.spanDays,
       daysInMonth: bounds.daysInMonth,
-      projectedMonthUsd: projectedMonthUsd,
+      projectedMonthUsd: -1,
       models: [],
       coverage: base.coverage,
       totalTokens: base.totalTokens,
@@ -393,7 +383,8 @@ function periodSummary(cost, provider, periodId, options) {
     hasDailyAverage: activeDays > 0,
     spanDays: bounds.spanDays,
     daysInMonth: bounds.daysInMonth,
-    projectedMonthUsd: projectedMonthUsd,
+    projectedMonthUsd: mode === "month" && filtered.length > 0
+      ? totalUsd * daysInMonth / bounds.spanDays : -1,
     models: base.models,
     coverage: base.coverage,
     totalTokens: base.totalTokens,
@@ -438,51 +429,34 @@ function suggestedMonthlyPrice(provider) {
   return null
 }
 
+// Compare the chronological daily API estimates to the plan price. Only a
+// calendar month has a meaningful date for reaching the full monthly price.
 function subscriptionValue(periodData, monthlyPriceUsd) {
   var p = periodData || {}
-  var equivalent = nonnegative(p.totalUsd)
-  var projected = Number(p.projectedMonthUsd)
-  var hasProjected = isFinite(projected) && projected >= 0
-  var rawPrice = monthlyPriceUsd === null || monthlyPriceUsd === undefined || monthlyPriceUsd === ""
+  var price = monthlyPriceUsd === null || monthlyPriceUsd === undefined || monthlyPriceUsd === ""
     ? -1 : Number(monthlyPriceUsd)
+  if (!isFinite(price) || price < 0 || !p.periodId || p.periodId === "all") return { hasPrice: false }
 
-  if (!isFinite(rawPrice) || rawPrice < 0) {
-    return {
-      hasPrice: false,
-      monthlyPriceUsd: -1,
-      periodPriceUsd: -1,
-      isProrated: false,
-      equivalentUsd: equivalent,
-      differenceUsd: 0,
-      recoveredPercent: -1,
-      worthIt: false,
-      verdict: "no-price",
-      projectedMonthUsd: hasProjected ? projected : -1,
-      projectedDifferenceUsd: 0
+  var prorated = p.periodId !== "month"
+  var periodPrice = prorated
+    ? price * (boundedDayCount(p.spanDays) || 1) / (boundedDayCount(p.daysInMonth) || 30) : price
+  var reachedOn = ""
+  var days = Array.isArray(p.days) ? p.days : []
+  if (!prorated && price > 0) {
+    var running = 0
+    for (var i = 0; i < days.length; i++) {
+      running += days[i].usd
+      if (running + 1e-9 >= price) {
+        reachedOn = days[i].date
+        break
+      }
     }
   }
-
-  var periodId = String(p.periodId || "all")
-  var isProrated = periodId === "today" || periodId === "week" || periodId === "custom"
-  var daysInMonth = boundedDayCount(p.daysInMonth) || 30
-  var spanDays = boundedDayCount(p.spanDays) || 1
-  var periodPrice = isProrated ? rawPrice * (spanDays / daysInMonth) : rawPrice
-  var difference = equivalent - periodPrice
-  var recoveredPercent = periodPrice > 0 ? equivalent / periodPrice : -1
-  var worthIt = periodPrice === 0 ? equivalent >= 0 : equivalent >= periodPrice
-
   return {
     hasPrice: true,
-    monthlyPriceUsd: rawPrice,
     periodPriceUsd: periodPrice,
-    isProrated: isProrated,
-    equivalentUsd: equivalent,
-    differenceUsd: difference,
-    recoveredPercent: recoveredPercent,
-    worthIt: worthIt,
-    verdict: worthIt ? "ahead" : "behind",
-    projectedMonthUsd: hasProjected ? projected : -1,
-    projectedDifferenceUsd: hasProjected ? projected - rawPrice : 0
+    isProrated: prorated,
+    reachedOn: reachedOn
   }
 }
 

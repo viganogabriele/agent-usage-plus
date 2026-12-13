@@ -4020,7 +4020,7 @@ Panel {
 
             BorderSurface {
               id: subscriptionValueCard
-              visible: !!root.provider && !!root.cost
+              visible: !!root.provider && !!root.cost && root.costPeriod !== "all"
               width: parent.width
               implicitHeight: subscriptionValueContent.implicitHeight + Style.space(28)
               color: root.alpha(root.foreground, 0.035)
@@ -4039,124 +4039,49 @@ Panel {
                 CardTitle {
                   width: parent.width
                   glyph: "󰄔"
-                  text: "Subscription value"
+                  text: "Plan comparison"
                   note: root.costPeriodSummary ? root.costPeriodSummary.periodLabel : ""
                 }
 
-                Column {
+                Item {
                   visible: !!root.subscriptionValueInfo && root.subscriptionValueInfo.hasPrice
                   width: parent.width
-                  spacing: Style.space(8)
+                  implicitHeight: Math.max(planSummary.implicitHeight, editPriceBtn.implicitHeight)
 
-                  Row {
-                    width: parent.width
-                    spacing: Style.space(10)
-
-                    Column {
-                      width: (parent.width - parent.spacing * 2) / 3
-                      spacing: Style.space(2)
-
-                      Text {
-                        text: root.subscriptionValueInfo && root.subscriptionValueInfo.isProrated ? "Prorated plan" : "Plan cost"
-                        color: root.dim
-                        font.family: root.fontFamily
-                        font.pixelSize: Style.font.caption
-                      }
-
-                      Text {
-                        text: root.subscriptionValueInfo && root.subscriptionValueInfo.hasPrice
-                          ? root.formatUsd(root.subscriptionValueInfo.periodPriceUsd) : "—"
-                        textFormat: Text.PlainText
-                        color: root.foreground
-                        font.family: root.fontFamily
-                        font.pixelSize: Style.font.body
-                        font.bold: true
-                      }
-                    }
-
-                    Column {
-                      width: (parent.width - parent.spacing * 2) / 3
-                      spacing: Style.space(2)
-
-                      Text {
-                        text: "API equivalent"
-                        color: root.dim
-                        font.family: root.fontFamily
-                        font.pixelSize: Style.font.caption
-                      }
-
-                      Text {
-                        text: root.costPeriodSummary && root.costPeriodSummary.hasPeriodData && root.subscriptionValueInfo
-                          ? root.formatUsd(root.subscriptionValueInfo.equivalentUsd) : "—"
-                        textFormat: Text.PlainText
-                        color: root.foreground
-                        font.family: root.fontFamily
-                        font.pixelSize: Style.font.body
-                        font.bold: true
-                      }
-                    }
-
-                    Column {
-                      width: (parent.width - parent.spacing * 2) / 3
-                      spacing: Style.space(2)
-
-                      Text {
-                        text: "Value recovered"
-                        color: root.dim
-                        font.family: root.fontFamily
-                        font.pixelSize: Style.font.caption
-                      }
-
-                      Text {
-                        readonly property real diff: root.subscriptionValueInfo ? Number(root.subscriptionValueInfo.differenceUsd || 0) : 0
-                        text: root.costPeriodSummary && root.costPeriodSummary.hasPeriodData && root.subscriptionValueInfo
-                          ? (diff >= 0 ? "+" : "-") + root.formatUsd(Math.abs(diff)) : "—"
-                        textFormat: Text.PlainText
-                        color: root.subscriptionValueInfo && root.subscriptionValueInfo.worthIt
-                          ? Commons.Color.accent : root.dim
-                        font.family: root.fontFamily
-                        font.pixelSize: Style.font.body
-                        font.bold: true
-                      }
-                    }
-                  }
-
-                  Rectangle {
-                    visible: !!root.costPeriodSummary && root.costPeriodSummary.hasPeriodData
-                      && !!root.subscriptionValueInfo && root.subscriptionValueInfo.recoveredPercent >= 0
-                    width: parent.width
-                    height: Style.space(6)
-                    radius: height / 2
-                    color: root.track
-
-                    Rectangle {
-                      width: parent.width * root.clamp(root.subscriptionValueInfo ? root.subscriptionValueInfo.recoveredPercent : 0, 0, 1)
-                      height: parent.height
-                      radius: height / 2
-                      color: root.subscriptionValueInfo && root.subscriptionValueInfo.worthIt
-                        ? Commons.Color.accent : root.alpha(root.foreground, 0.45)
-                    }
-                  }
-
-                  Item {
-                    width: parent.width
-                    implicitHeight: Math.max(recoveryLabel.implicitHeight, editPriceBtn.implicitHeight)
+                  Column {
+                    id: planSummary
+                    anchors.left: parent.left
+                    anchors.right: editPriceBtn.left
+                    anchors.rightMargin: Style.space(8)
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: Style.space(4)
 
                     Text {
-                      id: recoveryLabel
-                      anchors.left: parent.left
-                      anchors.right: editPriceBtn.left
-                      anchors.rightMargin: Style.space(8)
-                      anchors.verticalCenter: parent.verticalCenter
+                      width: parent.width
                       text: {
-                        if (!root.costPeriodSummary || !root.costPeriodSummary.hasPeriodData)
-                          return "Daily cost history unavailable for this period."
-                        if (!root.subscriptionValueInfo || root.subscriptionValueInfo.recoveredPercent < 0)
-                          return root.subscriptionValueInfo && root.subscriptionValueInfo.monthlyPriceUsd === 0 ? "Free plan" : ""
-                        var pct = Math.round(root.subscriptionValueInfo.recoveredPercent * 100)
-                        return root.subscriptionValueInfo.worthIt
-                          ? pct + "% of subscription value recovered"
-                          : pct + "% recovered · API usage would currently be cheaper."
+                        const plan = root.subscriptionValueInfo
+                        if (!plan || !plan.hasPrice) return ""
+                        if (plan.periodPriceUsd === 0) return "Free plan"
+                        return root.formatUsd(plan.periodPriceUsd) + (plan.isProrated ? " prorated" : " monthly plan")
+                      }
+                      color: root.foreground
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.body
+                      font.bold: true
+                      wrapMode: Text.WordWrap
+                    }
+
+                    Text {
+                      visible: text !== ""
+                      width: parent.width
+                      text: {
+                        const plan = root.subscriptionValueInfo
+                        const period = root.costPeriodSummary
+                        if (!plan || !plan.hasPrice || !plan.periodPriceUsd || !period) return ""
+                        if (!period.days.length) return "No daily estimates for this period"
+                        if (plan.reachedOn) return "Estimated API cost reached the plan price on " + root.shortHistoryDate(plan.reachedOn)
+                        return "Estimated API cost is " + (period.totalUsd >= plan.periodPriceUsd ? "at or above" : "below")
+                          + (plan.isProrated ? " the prorated price" : " the monthly price")
                       }
                       textFormat: Text.PlainText
                       color: root.dim
@@ -4164,41 +4089,24 @@ Panel {
                       font.pixelSize: Style.font.caption
                       wrapMode: Text.WordWrap
                     }
-
-                    Button {
-                      id: editPriceBtn
-                      anchors.right: parent.right
-                      anchors.verticalCenter: parent.verticalCenter
-                      height: Style.space(24)
-                      radius: root.controlRadius
-                      text: root.editingSubscriptionPrice ? "Done" : "Edit price"
-                      bordered: true
-                      foreground: root.foreground
-                      fontFamily: root.fontFamily
-                      fontSize: Style.font.caption
-                      onClicked: {
-                        if (!root.editingSubscriptionPrice && root.providerMonthlyPriceUsd >= 0)
-                          costPriceInput.text = String(root.providerMonthlyPriceUsd)
-                        root.editingSubscriptionPrice = !root.editingSubscriptionPrice
-                      }
-                    }
                   }
 
-                  Text {
-                    visible: !!root.subscriptionValueInfo && root.subscriptionValueInfo.projectedMonthUsd >= 0
-                    width: parent.width
-                    text: {
-                      if (!root.subscriptionValueInfo || root.subscriptionValueInfo.projectedMonthUsd < 0) return ""
-                      var proj = root.subscriptionValueInfo.projectedMonthUsd
-                      var pdiff = root.subscriptionValueInfo.projectedDifferenceUsd
-                      return "Projected month-end: " + root.formatUsd(proj)
-                        + " (" + (pdiff >= 0 ? "+" : "-") + root.formatUsd(Math.abs(pdiff)) + " vs plan)"
+                  Button {
+                    id: editPriceBtn
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    height: Style.space(24)
+                    radius: root.controlRadius
+                    text: root.editingSubscriptionPrice ? "Done" : "Edit price"
+                    bordered: true
+                    foreground: root.foreground
+                    fontFamily: root.fontFamily
+                    fontSize: Style.font.caption
+                    onClicked: {
+                      if (!root.editingSubscriptionPrice && root.providerMonthlyPriceUsd >= 0)
+                        costPriceInput.text = String(root.providerMonthlyPriceUsd)
+                      root.editingSubscriptionPrice = !root.editingSubscriptionPrice
                     }
-                    textFormat: Text.PlainText
-                    color: root.dim
-                    font.family: root.fontFamily
-                    font.pixelSize: Style.font.caption
-                    wrapMode: Text.WordWrap
                   }
                 }
 
@@ -4209,7 +4117,7 @@ Panel {
 
                   Text {
                     width: parent.width
-                    text: "Set your monthly subscription price to see whether this plan pays for itself."
+                    text: "Set the monthly plan price to compare it with estimated API costs."
                     color: root.dim
                     font.family: root.fontFamily
                     font.pixelSize: Style.font.caption
@@ -4439,14 +4347,15 @@ Panel {
                     }
 
                     Text {
-                      text: "a day ·"
+                      text: "per active day ·"
                       color: root.dim
                       font.family: root.fontFamily
                       font.pixelSize: Style.font.bodySmall
                     }
 
                     Text {
-                      text: root.costPeriodSummary ? root.formatUsd(root.costPeriodSummary.averageDailyUsd * 30) : ""
+                      text: root.costPeriodSummary ? root.formatUsd(root.costPeriodSummary.projectedMonthUsd >= 0
+                        ? root.costPeriodSummary.projectedMonthUsd : root.costPeriodSummary.averageDailyUsd * 30) : ""
                       textFormat: Text.PlainText
                       color: root.foreground
                       font.family: root.fontFamily
@@ -4455,7 +4364,7 @@ Panel {
                     }
 
                     Text {
-                      text: "a month at this pace"
+                      text: root.costPeriod === "month" ? "projected this month" : "a month at this pace"
                       color: root.dim
                       font.family: root.fontFamily
                       font.pixelSize: Style.font.bodySmall
@@ -5031,7 +4940,7 @@ Panel {
                 // rebuilding them (rebuilt rows re-animated and re-laid out).
                 model: (root.settingsProviders).length
 
-                BorderSurface {
+                delegate: BorderSurface {
                   id: providerSettingsRow
                   readonly property var modelData: (root.settingsProviders)[index] || ({})
                   required property int index
