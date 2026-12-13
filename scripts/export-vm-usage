@@ -1,0 +1,99 @@
+#!/usr/bin/env node
+"use strict"
+
+const { execFileSync } = require("node:child_process")
+const { mkdtempSync, renameSync, rmSync, writeFileSync } = require("node:fs")
+const { join } = require("node:path")
+
+const labels = { claude: "Claude Code", codex: "Codex" }
+const usage = "Usage: export-vm-usage <sync-directory> <device-id> [claude|codex]"
+const maxReportBytes = 8 * 1024 * 1024
+
+function localDay(date) {
+  const month = String(date.getMonth() + 1).padStart(2, "0")
+  const day = String(date.getDate()).padStart(2, "0")
+  return `${date.getFullYear()}-${month}-${day}`
+}
+
+function readUsage(provider, since, today, timezone) {
+  let report
+  try {
+    const output = execFileSync("ccusage", [
+      provider, "daily", "--json", "--offline", "--no-cost",
+      "--since", since.replaceAll("-", ""), "--until", today.replaceAll("-", ""),
+      "--timezone", timezone
+    ], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: maxReportBytes, timeout: 120000 })
+    report = JSON.parse(output)
+  } catch {
+    throw new Error(`Could not read the ${labels[provider]} report. Check that ccusage is installed and supports the focused daily command.`)
+  }
+  if (!Array.isArray(report?.daily) || report.daily.length > 31)
+    throw new Error(`Unexpected ${labels[provider]} daily report.`)
+
+  const days = new Map()
+  for (const row of report.daily) {
+    const day = row?.period ?? row?.date
+    const count = row?.totalTokens
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day < since || day > today ||
+        !Number.isSafeInteger(count) || count < 0 || days.has(day))
+      throw new Error(`Unexpected ${labels[provider]} daily report.`)
+    days.set(day, count)
+  }
+  if (days.size === 0) return null
+
+  return {
+    providerId: provider,
+    providerName: labels[provider],
+    ready: true,
+    scope: "device",
+    hasLocalStats: true,
+    hasPromptStats: false,
+    todayTotalTokens: days.get(today) ?? 0,
+    recentDays: [...days].sort(([a], [b]) => a.localeCompare(b))
+      .map(([date, messageCount]) => ({ date, messageCount })),
+    activeDates: [...days].filter(([, count]) => count > 0).map(([date]) => date).sort()
+  }
+}
+
+function main(args) {
+  if (args.length === 1 && ["--help", "-h"].includes(args[0])) {
+    console.log(usage)
+    return
+  }
+  const [directory, deviceId, provider] = args
+  if (args.length < 2 || args.length > 3 || !/^[a-z0-9][a-z0-9_-]{0,47}$/.test(deviceId) ||
+      (provider !== undefined && !Object.hasOwn(labels, provider)))
+    throw new Error(usage)
+
+  const now = new Date()
+  const today = localDay(now)
+  const oldest = new Date(now)
+  oldest.setDate(oldest.getDate() - 30)
+  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone
+  const providers = {}
+  for (const id of provider ? [provider] : Object.keys(labels)) {
+    const record = readUsage(id, localDay(oldest), today, timezone)
+    if (record) providers[id] = record
+  }
+
+  const snapshot = { schemaVersion: 1, deviceId: `vm-${deviceId}`, updatedAt: now.toISOString(), usageDate: today, providers }
+  const filename = `${snapshot.deviceId}.json`
+  // The reader scans *.json in this folder. Publish the entire snapshot in
+  // one rename, with the temporary file outside its scan.
+  const temporary = mkdtempSync(join(directory, ".usage-export-"))
+  try {
+    const pending = join(temporary, "snapshot")
+    writeFileSync(pending, JSON.stringify(snapshot) + "\n", { mode: 0o600 })
+    renameSync(pending, join(directory, filename))
+  } finally {
+    rmSync(temporary, { recursive: true, force: true })
+  }
+  console.log(`Wrote ${filename} (${Object.keys(providers).join(", ") || "no recorded usage"})`)
+}
+
+try {
+  main(process.argv.slice(2))
+} catch (error) {
+  console.error(error.message)
+  process.exitCode = 1
+}

@@ -341,61 +341,21 @@ Panel {
     return root.dim
   }
 
-  // The headline verdict for the gauge card: one plain sentence a person can
-  // act on, picked from the fullest window's own severity and pace.
-  readonly property var verdict: {
-    if (root.overviewShowsBalance) {
-      if (root.balanceSeverity === "critical") return { title: "Credit running low", color: root.textFor(root.colorForSeverity("critical")) }
-      if (root.balanceSeverity === "warn") return { title: "Credit getting low", color: root.warnText }
-      return { title: "Credit healthy", color: root.foreground }
-    }
-    var w = root.overviewWindow
-    if (!w) return null
-    var pace = root.headlinePace
-    if (root.windowIsStale(w)) return { title: "Window has reset", color: root.foreground }
-    if (w.percent >= 1) return { title: "Limit reached", color: root.textFor(root.urgent) }
-    if (root.overviewSeverity === "critical") return { title: "Almost out", color: root.textFor(root.colorForSeverity("critical")) }
-    if (pace && pace.runsOutInMs >= 0) return { title: "Running hot", color: root.warnText }
-    if (root.overviewSeverity === "warn") return { title: "Getting close", color: root.warnText }
-    if (pace && pace.status === "over") return { title: "Ahead of pace", color: root.foreground }
-    if (pace && pace.status === "on") return { title: "On pace", color: root.foreground }
-    return { title: "Plenty of room", color: root.foreground }
-  }
-
-  readonly property string verdictDetail: {
-    if (root.overviewShowsBalance) {
-      return root.formatMoney(root.balance.remaining, root.balance.currency) + " of "
-        + root.formatMoney(root.balance.funded, root.balance.currency) + " left"
-    }
-    var w = root.overviewWindow
-    if (!w) return ""
-    var title = String(w.title || "Limit")
-    if (root.windowIsStale(w)) return title + " last read " + Format.formatPercent(w.percent, usage.showAvailablePercentage) + " · updates on the next refresh"
-    var pace = root.headlinePace
-    var resetMs = root.resetMsFor(w)
-    var resetText = resetMs > 0 ? root.formatDuration(resetMs) : ""
-    if (w.percent >= 1)
-      return title + " is full" + (resetText ? " · back in " + resetText + " (" + root.resetClock(w) + ")" : "")
-    if (pace && pace.runsOutInMs >= 0 && resetMs > 0)
-      return title + " runs out in " + root.formatDuration(pace.runsOutInMs) + ", "
-        + root.formatDuration(Math.max(0, resetMs - pace.runsOutInMs)) + " before it resets"
-    // Nothing urgent: the most useful fact is when room comes back next.
-    var next = root.nextReset
-    return next ? "Next reset: " + String(next.title || "Limit") + " in " + root.formatDuration(root.resetMsFor(next))
-      + " (" + root.resetClock(next) + ")" : ""
-  }
-
   readonly property var ringWindows: Insights.quotaRingWindows(limits, nowMs)
-
-  // The current window that hands room back soonest.
-  readonly property var nextReset: {
-    var best = null
-    var windows = limitWindows(provider)
-    for (var i = 0; i < windows.length; i++) {
-      var ms = resetMsFor(windows[i])
-      if (ms > 0 && (!best || ms < resetMsFor(best))) best = windows[i]
+  readonly property string overviewSummary: {
+    if (overviewShowsBalance) {
+      if (balance.remaining <= 0) return "No credit left"
+      return balanceSeverity === "ok" ? "" : "Low credit"
     }
-    return best
+    return Insights.quotaSummary(overviewWindow, windowIsStale(overviewWindow),
+      overviewSeverity, headlinePace, Format.formatDuration)
+  }
+  readonly property color summaryColor: {
+    var level = overviewShowsBalance ? balanceSeverity : overviewSeverity
+    if (level === "critical") return textFor(colorForSeverity(level))
+    if (level === "warn" || (!overviewShowsBalance && headlinePace && headlinePace.runsOutInMs >= 0))
+      return warnText
+    return foreground
   }
 
   function resetClock(w) {
@@ -2376,10 +2336,10 @@ Panel {
           // it will run out before that reset at the current rate.
           BorderSurface {
             id: overviewCard
-            visible: !root.settingsOpen && !!root.provider && !!root.verdict
+            visible: !root.settingsOpen && !!root.provider && ringCount > 0
             width: parent.width
             implicitHeight: overviewContent.implicitHeight + Style.space(28)
-            color: root.alpha(root.foreground, 0.035)
+            color: root.alpha(root.foreground, 0.025)
             borderSpec: Border.flat(root.alpha(Commons.Color.accent, 0.22), 1)
             radius: root.cardRadius
 
@@ -2392,7 +2352,7 @@ Panel {
               radius: parent.radius
               gradient: Gradient {
                 orientation: Gradient.Vertical
-                GradientStop { position: 0; color: root.alpha(Commons.Color.accent, 0.09) }
+                GradientStop { position: 0; color: root.alpha(Commons.Color.accent, 0.14) }
                 GradientStop { position: 0.75; color: root.alpha(Commons.Color.accent, 0.0) }
               }
             }
@@ -2404,7 +2364,46 @@ Panel {
               anchors.verticalCenter: parent.verticalCenter
               anchors.leftMargin: Style.space(14)
               anchors.rightMargin: Style.space(14)
-              spacing: Style.space(14)
+              spacing: Style.space(10)
+
+              // A model-specific limit can run out before either ring.
+              // Keep its name next to the forecast, even on narrow panels.
+              Row {
+                visible: root.overviewSummary !== ""
+                anchors.horizontalCenter: parent.horizontalCenter
+
+                Text {
+                  id: summaryScope
+                  width: Math.min(implicitWidth, Math.max(0, overviewContent.width - summaryMessage.width))
+                  text: root.overviewShowsBalance ? "Balance" : String(root.overviewWindow?.title || "Limit")
+                  textFormat: Text.PlainText
+                  elide: Text.ElideRight
+                  color: root.summaryColor
+                  font: summaryMessage.font
+
+                  MouseArea {
+                    id: summaryHover
+                    anchors.fill: parent
+                    hoverEnabled: summaryScope.truncated
+                    acceptedButtons: Qt.NoButton
+                  }
+
+                  PanelToolTip {
+                    visible: summaryHover.containsMouse && summaryScope.truncated
+                    text: summaryScope.text
+                    fontFamily: root.fontFamily
+                  }
+                }
+
+                Text {
+                  id: summaryMessage
+                  text: " · " + root.overviewSummary
+                  color: root.summaryColor
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.body
+                  font.bold: true
+                }
+              }
 
               // Fixed instances rather than a Repeater: a refresh rebinds
               // them in place, so the rings never re-fill from zero.
@@ -2412,7 +2411,7 @@ Panel {
                 anchors.horizontalCenter: parent.horizontalCenter
                 spacing: Style.space(10)
                 readonly property real tileWidth: overviewCard.ringCount === 2
-                  ? (overviewContent.width - spacing) / 2 : Math.min(overviewContent.width, Style.space(220))
+                  ? (overviewContent.width - spacing * 2 - 1) / 2 : Math.min(overviewContent.width, Style.space(220))
 
                 RingTile {
                   width: parent.tileWidth
@@ -2420,6 +2419,14 @@ Panel {
                   creditMode: overviewCard.creditOnly
                   window: !overviewCard.creditOnly && root.ringWindows.length > 0 ? root.ringWindows[0] : null
                   tint: root.ringTint(window)
+                }
+
+                Rectangle {
+                  visible: overviewCard.ringCount === 2
+                  anchors.verticalCenter: parent.verticalCenter
+                  width: 1
+                  height: Style.space(132)
+                  color: root.alpha(root.foreground, 0.12)
                 }
 
                 RingTile {
@@ -2471,12 +2478,13 @@ Panel {
             readonly property real tileWidth: (width - spacing * 2) / 3
             readonly property real todayTokens: root.provider && Number(root.provider.todayTotalTokens) > 0
               ? Number(root.provider.todayTotalTokens) : (root.activity ? root.activity.today : 0)
+            readonly property int sessions: Number(root.provider?.todaySessions) || 0
             readonly property bool promptStats: !!root.provider && root.provider.hasPromptStats !== false
 
             StatTile {
               width: todayTiles.tileWidth
               glyph: "󱐋"
-              label: "Today"
+              label: change !== null ? "Tokens today" : "Today"
               valueText: usage.formatTokenCount(todayTiles.todayTokens)
               // Compared from the same number the tile shows, and only when
               // the history actually has a day for today.
@@ -2497,7 +2505,7 @@ Panel {
                 ? String(Number(root.provider ? root.provider.todayPrompts : 0) || 0)
                 : (root.activity && root.activity.avg7 >= 0 ? usage.formatTokenCount(Math.round(root.activity.avg7)) : "—")
               hint: todayTiles.promptStats
-                ? (Number(root.provider ? root.provider.todaySessions : 0) || 0) + " sessions today"
+                ? todayTiles.sessions + (todayTiles.sessions === 1 ? " session today" : " sessions today")
                 : "tokens per day"
             }
 
@@ -3608,19 +3616,27 @@ Panel {
 
                 StatTile {
                   width: parent.tileWidth
-                  label: "7-day avg"
-                  valueText: root.activity && root.activity.avg7 >= 0
-                    ? usage.formatTokenCount(Math.round(root.activity.avg7)) : "—"
-                  hint: "tokens / day"
+                  readonly property bool fullWeek: !!root.activity && root.activity.avg7 >= 0
+                  label: fullWeek ? "7-day avg" : "Daily avg"
+                  valueText: root.activity ? usage.formatTokenCount(Math.round(
+                    fullWeek ? root.activity.avg7 : root.activity.recordedAverage)) : ""
+                  hint: fullWeek ? "tokens / day" : (root.activity
+                    ? root.activity.recordedDays + (root.activity.recordedDays === 1 ? " day logged" : " days logged") : "")
+                  tooltipText: fullWeek ? "Average over the previous 7 complete days"
+                    : "Average over recorded days, including today if reported. Missing days are excluded."
                 }
 
                 StatTile {
                   width: parent.tileWidth
-                  label: "Week vs last"
-                  valueText: root.activity && root.activity.weekChange !== null
-                    ? Insights.formatChange(root.activity.weekChange) : "—"
-                  hint: root.activity && root.activity.weekChange !== null
-                    ? (root.activity.weekChange === 0 ? "same usage" : (root.activity.weekChange > 0 ? "busier week" : "quieter week")) : "needs 14 days"
+                  readonly property bool compareWeeks: !!root.activity && root.activity.weekChange !== null
+                  label: compareWeeks ? "Week vs last" : "Streak"
+                  valueText: compareWeeks ? Insights.formatChange(root.activity.weekChange)
+                    : (root.activity ? root.activity.streak + (root.activity.streak === 1 ? " day" : " days") : "")
+                  hint: compareWeeks
+                    ? (root.activity.weekChange === 0 ? "same usage" : (root.activity.weekChange > 0 ? "busier week" : "quieter week"))
+                    : "in a row"
+                  tooltipText: compareWeeks ? "Last 7 complete days compared with the previous 7"
+                    : "Weekly change needs 14 complete days and usage in the earlier week."
                 }
               }
             }
@@ -6488,6 +6504,7 @@ Panel {
       : (resetMs > 0 ? root.resetClock(window) : "")
     readonly property string outlook: {
       if (creditMode || stale || full || !pace) return ""
+      if (runsOut && pace.runsOutInMs === 0) return "Refresh to check usage"
       if (runsOut) return "Runs out " + root.formatDuration(Math.max(0, resetMs - pace.runsOutInMs)) + " before reset"
       if (pace.status === "idle" || !(pace.projected >= 0)) return ""
       var used = Math.min(99, Math.round(pace.projected * 100))
@@ -6498,7 +6515,7 @@ Panel {
       var lines = [String(window.title || "Limit") + " · " + Format.formatPercent(window.percent, usage.showAvailablePercentage)
         + (usage.showAvailablePercentage ? " left" : " used")]
       if (resetWhen !== "" && !stale) lines.push("Resets " + resetWhen)
-      if (runsOut)
+      if (runsOut && pace.runsOutInMs > 0)
         lines.push("At this rate it empties " + root.formatResetMoment(root.nowMs + pace.runsOutInMs))
       if (pace && pace.elapsed >= 0 && !stale) lines.push(Math.round(pace.elapsed * 100) + "% of the window has passed (the dot on the ring)")
       return lines.join("\n")
@@ -6513,17 +6530,17 @@ Panel {
 
       Item {
         width: parent.width
-        height: Style.space(100)
+        height: Style.space(106)
 
         RingGauge {
           id: tileGauge
           anchors.horizontalCenter: parent.horizontalCenter
           width: parent.height
-          height: parent.height
+          height: width
           value: ringTile.ringValue
           marker: ringTile.pace ? root.displayPercent(ringTile.pace.elapsed) : -1
           color: ringTile.ringColor
-          thickness: Style.space(9)
+          thickness: Style.space(8)
           opacity: ringTile.stale ? 0.5 : 1.0
         }
 
@@ -6538,13 +6555,13 @@ Panel {
                 : Format.formatPercent(ringTile.window.percent, usage.showAvailablePercentage))
             color: root.foreground
             font.family: root.fontFamily
-            font.pixelSize: Math.round(Style.font.display * 0.95)
+            font.pixelSize: Math.round(Style.font.display * 1.05)
             font.bold: true
           }
 
           Text {
             anchors.horizontalCenter: parent.horizontalCenter
-            text: ringTile.creditMode ? "credit left" : (usage.showAvailablePercentage ? "left" : "used")
+            text: ringTile.creditMode || usage.showAvailablePercentage ? "left" : "used"
             color: root.dim
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption
@@ -6615,6 +6632,7 @@ Panel {
           width: parent.width
           horizontalAlignment: Text.AlignHCenter
           elide: Text.ElideRight
+          visible: text !== ""
           text: ringTile.resetWhen
           textFormat: Text.PlainText
           color: root.dim
@@ -6622,13 +6640,13 @@ Panel {
           font.pixelSize: Style.font.caption
         }
 
-        // Always one line tall, so both tiles keep the same height
-        // whatever their outlook says.
         Text {
+          visible: text !== ""
           width: parent.width
           horizontalAlignment: Text.AlignHCenter
           elide: Text.ElideRight
           text: ringTile.outlook
+          wrapMode: Text.WordWrap
           textFormat: Text.PlainText
           color: ringTile.runsOut ? root.warnText : root.dim
           font.family: root.fontFamily
@@ -6661,6 +6679,9 @@ Panel {
     property string current: ""
     property var badges: ({})
     signal picked(string id)
+
+    readonly property color activeFill: Commons.Color.accent
+    readonly property color activeInk: root.readableOn(root.inkOn(activeFill), activeFill, 4.5)
 
     // Glyphs show on every tab or on none: the widest label decides.
     readonly property real cellWidth: (width - Style.space(6) - Style.space(3) * Math.max(0, tabs.length - 1))
@@ -6702,12 +6723,8 @@ Panel {
           width: tabStrip.cellWidth
           height: parent.height
           radius: root.controlRadius
-          color: chosen ? root.alpha(Commons.Color.accent, 0.18)
-            : (tabCellHover.containsMouse ? root.alpha(root.foreground, 0.06) : "transparent")
-          border.width: chosen ? 1 : 0
-          border.color: root.alpha(Commons.Color.accent, 0.45)
-
-          Behavior on color { ColorAnimation { duration: 120 } }
+          color: chosen ? tabStrip.activeFill
+            : (tabCellHover.containsMouse ? root.alpha(root.foreground, 0.10) : "transparent")
 
           Row {
             anchors.centerIn: parent
@@ -6720,7 +6737,7 @@ Panel {
               anchors.verticalCenter: parent.verticalCenter
               text: tabCell.modelData.glyph || ""
               visible: text !== "" && tabStrip.showGlyphs
-              color: tabCell.chosen ? root.accentText : root.dim
+              color: tabCell.chosen ? tabStrip.activeInk : root.dim
               font.family: root.fontFamily
               font.pixelSize: Style.font.body
             }
@@ -6729,7 +6746,7 @@ Panel {
               id: tabCellLabel
               anchors.verticalCenter: parent.verticalCenter
               text: tabCell.modelData.label
-              color: tabCell.chosen ? root.foreground : root.dim
+              color: tabCell.chosen ? tabStrip.activeInk : root.dim
               font.family: root.fontFamily
               font.pixelSize: Style.font.bodySmall
               font.bold: tabCell.chosen
@@ -6744,6 +6761,8 @@ Panel {
             width: Style.space(6)
             height: width
             radius: width / 2
+            border.width: 1
+            border.color: root.surface
             color: root.warn
           }
 
@@ -6783,6 +6802,7 @@ Panel {
     // directly, and Canvas does not track them on its own.
     readonly property string themeKey: [root.foreground, root.surface, root.track, root.dim, root.fontFamily].join("|")
     onThemeKeyChanged: requestPaint()
+    onThicknessChanged: requestPaint()
     onShownValueChanged: requestPaint()
     onMarkerChanged: requestPaint()
     onMarkerColorChanged: requestPaint()
@@ -6797,7 +6817,7 @@ Panel {
       try {
         ctx.reset()
         if (width <= 0 || height <= 0) return
-        var r = Math.min(width, height) / 2 - ring.thickness / 2 - 1
+        var r = Math.min(width, height) / 2 - ring.thickness / 2 - Style.space(2)
         if (r <= 0) return
         var cx = width / 2
         var cy = height / 2
@@ -6813,18 +6833,7 @@ Panel {
 
         if (ring.shownValue > 0.001) {
           var end = start + sweep * ring.shownValue
-          // A soft wider underlay reads as a glow without a blur pass.
-          ctx.strokeStyle = Qt.rgba(ring.color.r, ring.color.g, ring.color.b, 0.18)
-          ctx.lineWidth = ring.thickness + Style.space(6)
-          ctx.beginPath()
-          ctx.arc(cx, cy, r, start, end, false)
-          ctx.stroke()
-
-          var gradient = ctx.createLinearGradient(cx - r, cy + r, cx + r, cy - r)
-          gradient.addColorStop(0, Qt.rgba(ring.color.r, ring.color.g, ring.color.b, 0.55))
-          gradient.addColorStop(1, ring.color)
-          ctx.strokeStyle = gradient
-          ctx.lineWidth = ring.thickness
+          ctx.strokeStyle = ring.color
           ctx.beginPath()
           ctx.arc(cx, cy, r, start, end, false)
           ctx.stroke()
@@ -6893,8 +6902,8 @@ Panel {
     }
   }
 
-  // A compact number card: glyph + label, a large value, and a one-line hint.
-  component StatTile: BorderSurface {
+  // A compact statistic: glyph + label, a large value, and a one-line hint.
+  component StatTile: Item {
     id: statTile
     property string glyph: ""
     property string label: ""
@@ -6904,10 +6913,7 @@ Panel {
     property color glyphColor: root.accentText
     property string tooltipText: ""
 
-    implicitHeight: tileContent.implicitHeight + Style.space(20)
-    color: root.alpha(root.foreground, 0.035)
-    borderSpec: Border.flat(root.alpha(root.foreground, 0.10), 1)
-    radius: root.cardRadius
+    implicitHeight: tileContent.implicitHeight + Style.space(8)
 
     Column {
       id: tileContent

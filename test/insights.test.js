@@ -3,11 +3,29 @@
 const test = require("node:test")
 const assert = require("node:assert/strict")
 const Insights = require("../logic/insights.js")
+const { formatDuration } = require("../logic/format.js")
 
 const HOUR = 3600 * 1000
 const DAY = 24 * HOUR
 const now = Date.parse("2026-11-25T12:00:00Z")
 const iso = (ms) => new Date(ms).toISOString()
+
+test("quotaSummary omits unsupported forecasts and expired readings", () => {
+  const reading = { percent: 0.3 }
+  assert.equal(Insights.quotaSummary(null, false, "ok", null, formatDuration), "")
+  assert.equal(Insights.quotaSummary(reading, false, "ok", null, formatDuration), "")
+  assert.equal(Insights.quotaSummary({ percent: 1 }, true, "critical", null, formatDuration), "")
+  assert.equal(Insights.quotaSummary(reading, false, "warn", null, formatDuration), "Approaching limit")
+})
+
+test("quotaSummary distinguishes a forecast from a measured limit", () => {
+  const reading = { percent: 0.8, title: "Session", resetAt: iso(now + 3 * HOUR) }
+  const pace = Insights.windowPace(reading, now)
+  assert.equal(Insights.quotaSummary(reading, false, "warn", pace, formatDuration), "Projected limit in 30m")
+  const overdue = { runsOutInMs: 0 }
+  assert.equal(Insights.quotaSummary(reading, false, "warn", overdue, formatDuration), "Limit may have been reached")
+  assert.equal(Insights.quotaSummary({ percent: 1 }, false, "critical", overdue, formatDuration), "Limit reached")
+})
 
 test("quotaRingWindows: Session stays first when its reset is absent or later than Weekly", () => {
   const weekly = { title: "Weekly", percent: 0.93, resetAt: iso(now + DAY) }
@@ -141,11 +159,24 @@ test("activityStats: a streak survives a quiet morning but breaks on a gap", () 
   assert.equal(gap.streak, 2)
 })
 
-test("activityStats: short history withholds averages instead of inventing them", () => {
+test("activityStats: short history withholds full-week comparisons", () => {
   const stats = Insights.activityStats(days([10, 20, 30], "2026-11-25"), "2026-11-25")
   assert.equal(stats.avg7, -1)
   assert.equal(stats.todayVsAvg, null)
   assert.equal(stats.weekChange, null)
+})
+
+test("recorded average counts quiet days, merges duplicate dates and skips gaps", () => {
+  const stats = Insights.activityStats([
+    { date: "2026-11-20", messageCount: 0 },
+    { date: "2026-11-22", messageCount: 10 },
+    { date: "2026-11-22", messageCount: 20 },
+    { date: "2026-11-25", messageCount: 90 }
+  ], "2026-11-25")
+  assert.equal(stats.recordedAverage, 40)
+  assert.equal(stats.avg7, -1)
+  assert.equal(stats.weekChange, null)
+  assert.equal(Insights.activityStats([], "2026-11-25").recordedAverage, 0)
 })
 
 test("activityStats: empty and malformed input", () => {

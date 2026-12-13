@@ -140,6 +140,22 @@ function firstRunOut(windows, nowMs, measuredAtMs) {
   return best
 }
 
+// A missing pace is common immediately after a reset. Only report what
+// the reading establishes, and never forecast from an expired window.
+function quotaSummary(window, stale, severity, pace, formatDuration) {
+  if (!window || stale) return ""
+  if (window.percent >= 1) return "Limit reached"
+  if (pace && pace.runsOutInMs >= 0)
+    return pace.runsOutInMs === 0 ? "Limit may have been reached"
+      : "Projected limit in " + formatDuration(pace.runsOutInMs)
+  if (severity === "critical") return "Almost at limit"
+  if (severity === "warn") return "Approaching limit"
+  if (!pace || pace.status === "idle") return ""
+  if (pace.status === "under") return "Below pace"
+  if (pace.status === "on") return "On pace"
+  return ""
+}
+
 // Keep the standard pair in fixed positions, even between sessions when
 // there is no session reset. Other pairs are displayed in reset order.
 function quotaRingWindows(windows, nowMs) {
@@ -306,6 +322,7 @@ function activityStats(recentDays, todayIso) {
     total: total,
     activeDays: active,
     recordedDays: dates.length,
+    recordedAverage: dates.length ? total / dates.length : 0,
     today: todayValue,
     hasToday: hasToday,
     streak: streak,
@@ -408,6 +425,7 @@ if (typeof module !== "undefined" && module.exports) {
     windowSpanMs: windowSpanMs,
     windowPace: windowPace,
     firstRunOut: firstRunOut,
+    quotaSummary: quotaSummary,
     quotaRingWindows: quotaRingWindows,
     resetTimeline: resetTimeline,
     activityStats: activityStats,
