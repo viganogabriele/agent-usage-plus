@@ -159,11 +159,24 @@ test("activityStats: a streak survives a quiet morning but breaks on a gap", () 
   assert.equal(gap.streak, 2)
 })
 
-test("activityStats: short history withholds averages instead of inventing them", () => {
+test("activityStats: short history withholds full-week comparisons", () => {
   const stats = Insights.activityStats(days([10, 20, 30], "2026-11-25"), "2026-11-25")
   assert.equal(stats.avg7, -1)
   assert.equal(stats.todayVsAvg, null)
   assert.equal(stats.weekChange, null)
+})
+
+test("recorded average counts quiet days, merges duplicate dates and skips gaps", () => {
+  const stats = Insights.activityStats([
+    { date: "2026-11-20", messageCount: 0 },
+    { date: "2026-11-22", messageCount: 10 },
+    { date: "2026-11-22", messageCount: 20 },
+    { date: "2026-11-25", messageCount: 90 }
+  ], "2026-11-25")
+  assert.equal(stats.recordedAverage, 40)
+  assert.equal(stats.avg7, -1)
+  assert.equal(stats.weekChange, null)
+  assert.equal(Insights.activityStats([], "2026-11-25").recordedAverage, 0)
 })
 
 test("activityStats: empty and malformed input", () => {

@@ -322,6 +322,7 @@ function activityStats(recentDays, todayIso) {
     total: total,
     activeDays: active,
     recordedDays: dates.length,
+    recordedAverage: dates.length ? total / dates.length : 0,
     today: todayValue,
     hasToday: hasToday,
     streak: streak,

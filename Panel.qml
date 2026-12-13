@@ -3566,19 +3566,27 @@ Panel {
 
                 StatTile {
                   width: parent.tileWidth
-                  label: "7-day avg"
-                  valueText: root.activity && root.activity.avg7 >= 0
-                    ? usage.formatTokenCount(Math.round(root.activity.avg7)) : "—"
-                  hint: "tokens / day"
+                  readonly property bool fullWeek: !!root.activity && root.activity.avg7 >= 0
+                  label: fullWeek ? "7-day avg" : "Daily avg"
+                  valueText: root.activity ? usage.formatTokenCount(Math.round(
+                    fullWeek ? root.activity.avg7 : root.activity.recordedAverage)) : ""
+                  hint: fullWeek ? "tokens / day" : (root.activity
+                    ? root.activity.recordedDays + (root.activity.recordedDays === 1 ? " day logged" : " days logged") : "")
+                  tooltipText: fullWeek ? "Average over the previous 7 complete days"
+                    : "Average over recorded days, including today if reported. Missing days are excluded."
                 }
 
                 StatTile {
                   width: parent.tileWidth
-                  label: "Week vs last"
-                  valueText: root.activity && root.activity.weekChange !== null
-                    ? Insights.formatChange(root.activity.weekChange) : "—"
-                  hint: root.activity && root.activity.weekChange !== null
-                    ? (root.activity.weekChange === 0 ? "same usage" : (root.activity.weekChange > 0 ? "busier week" : "quieter week")) : "needs 14 days"
+                  readonly property bool compareWeeks: !!root.activity && root.activity.weekChange !== null
+                  label: compareWeeks ? "Week vs last" : "Streak"
+                  valueText: compareWeeks ? Insights.formatChange(root.activity.weekChange)
+                    : (root.activity ? root.activity.streak + (root.activity.streak === 1 ? " day" : " days") : "")
+                  hint: compareWeeks
+                    ? (root.activity.weekChange === 0 ? "same usage" : (root.activity.weekChange > 0 ? "busier week" : "quieter week"))
+                    : "in a row"
+                  tooltipText: compareWeeks ? "Last 7 complete days compared with the previous 7"
+                    : "Weekly change needs 14 complete days and usage in the earlier week."
                 }
               }
             }
@@ -5714,7 +5722,7 @@ Panel {
         RingGauge {
           id: tileGauge
           anchors.horizontalCenter: parent.horizontalCenter
-          width: Style.space(118)
+          width: parent.height
           height: width
           value: ringTile.ringValue
           marker: ringTile.pace ? root.displayPercent(ringTile.pace.elapsed) : -1
@@ -5996,27 +6004,12 @@ Panel {
       try {
         ctx.reset()
         if (width <= 0 || height <= 0) return
-        var r = Math.min(width, height) / 2 - ring.thickness / 2 - Style.space(9)
+        var r = Math.min(width, height) / 2 - ring.thickness / 2 - Style.space(2)
         if (r <= 0) return
         var cx = width / 2
         var cy = height / 2
         var start = Math.PI * 0.75
         var sweep = Math.PI * 1.5
-        // A tick per 5%, with longer marks at each quarter.
-        const inner = r + ring.thickness / 2 + Style.space(3)
-        ctx.lineWidth = Math.max(1, Style.space(1))
-        ctx.lineCap = "butt"
-        for (let i = 0; i <= 20; i++) {
-          const tick = start + sweep * i / 20
-          const major = i % 5 === 0
-          const outer = inner + Style.space(major ? 5 : 2)
-          ctx.strokeStyle = root.alpha(root.foreground, major ? 0.55 : 0.25)
-          ctx.beginPath()
-          ctx.moveTo(cx + inner * Math.cos(tick), cy + inner * Math.sin(tick))
-          ctx.lineTo(cx + outer * Math.cos(tick), cy + outer * Math.sin(tick))
-          ctx.stroke()
-        }
-
         ctx.lineCap = "round"
         ctx.lineWidth = ring.thickness
 
