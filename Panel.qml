@@ -4079,7 +4079,7 @@ Panel {
                         const period = root.costPeriodSummary
                         if (!plan || !plan.hasPrice || !plan.periodPriceUsd || !period) return ""
                         if (!period.days.length) return "No daily estimates for this period"
-                        if (plan.reachedOn) return "Estimated API cost reached the plan price on " + root.shortHistoryDate(plan.reachedOn)
+                        if (plan.reachedOn) return "API estimate reached plan price on " + root.shortHistoryDate(plan.reachedOn)
                         return "Estimated API cost is " + (period.totalUsd >= plan.periodPriceUsd ? "at or above" : "below")
                           + (plan.isProrated ? " the prorated price" : " the monthly price")
                       }
