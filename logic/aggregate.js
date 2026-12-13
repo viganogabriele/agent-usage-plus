@@ -334,7 +334,8 @@ function combineTokenBuckets(additive, target, source) {
 // `snapshotProviders` loop — see the issue #1 write-up for why this needed
 // to be testable outside of QML: every later bar-mode/threshold/history
 // feature builds on top of this merge.
-function aggregateSnapshots(snapshots, maxSnapshots) {
+function aggregateSnapshots(snapshots, maxSnapshots, today) {
+  var currentDay = today || dateString(new Date())
   var snapshotLimit = maxSnapshots || 50
   var devices = safeMap()
   var providers = safeMap()
@@ -373,6 +374,10 @@ function aggregateSnapshots(snapshots, maxSnapshots) {
   var snapshotCap = Math.min(snapshots.length, snapshotLimit)
   for (var i = 0; i < snapshotCap; i++) {
     var snapshot = snapshots[i]
+    // Dated snapshots expire their Today counters at midnight. Older
+    // snapshots keep their original interpretation.
+    var snapshotDay = calendarDate(snapshot.usageDate)
+    var includeToday = !snapshotDay || snapshotDay === currentDay
     var device = sanitizeDeviceId(snapshot.deviceId, "device")
     devices[device] = true
     var snapshotProviders = snapshot.providers || {}
@@ -392,9 +397,11 @@ function aggregateSnapshots(snapshots, maxSnapshots) {
       // count prompts, so a missing value reads as true.
       acc.hasPromptStats = acc.hasPromptStats || stats.hasPromptStats !== false
       var additive = String(stats.scope || "device") !== "account"
-      acc.todayPrompts = combineNumber(additive, acc.todayPrompts, stats.todayPrompts)
-      acc.todaySessions = combineNumber(additive, acc.todaySessions, stats.todaySessions)
-      acc.todayTotalTokens = combineNumber(additive, acc.todayTotalTokens, stats.todayTotalTokens)
+      if (includeToday) {
+        acc.todayPrompts = combineNumber(additive, acc.todayPrompts, stats.todayPrompts)
+        acc.todaySessions = combineNumber(additive, acc.todaySessions, stats.todaySessions)
+        acc.todayTotalTokens = combineNumber(additive, acc.todayTotalTokens, stats.todayTotalTokens)
+      }
       acc.totalPrompts = combineNumber(additive, acc.totalPrompts, stats.totalPrompts)
       acc.totalSessions = combineNumber(additive, acc.totalSessions, stats.totalSessions)
       // Active days overlap between machines, so union the dates rather than
@@ -406,7 +413,7 @@ function aggregateSnapshots(snapshots, maxSnapshots) {
         acc.activeDates[String(activeDates[ad]).slice(0, 20)] = true
       }
       acc.activeDays = Math.max(acc.activeDays, numberValue(stats.activeDays))
-      var todayUsage = capModelUsage(stats.todayTokensByModel)
+      var todayUsage = includeToday ? capModelUsage(stats.todayTokensByModel) : {}
       for (var todayModelId in todayUsage) {
         var todayBucket = acc.todayTokensByModel[todayModelId]
         if (!todayBucket) todayBucket = acc.todayTokensByModel[todayModelId] = emptyTokenBucket()

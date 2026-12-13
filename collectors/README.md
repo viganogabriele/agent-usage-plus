@@ -305,3 +305,35 @@ PYTHONPATH=collectors python -m unittest discover -s collectors/tests -v
 
 Tests exercise parsing and every error-state classification without a real
 credential or network request.
+
+## Claude and Codex on a VM without Omarchy
+
+Install [ccusage](https://ccusage.com/guide/getting-started) on the VM. The
+exporter uses the focused `ccusage claude daily` and `ccusage codex daily`
+commands from ccusage 20.1.3, which you can install with
+`npm install --global ccusage@20.1.3`. Run the exporter as the same user who runs
+the CLIs. Use the same time zone on the desktop and VM, and pass the CLI
+environment used to run your sessions if you use custom homes such as
+`CODEX_HOME`.
+
+On the VM, run this from a checkout of Agent Usage Plus. Use an existing
+shared or synced directory and a different device ID for each VM.
+
+```bash
+./scripts/export-vm-usage /path/to/shared-usage dev-vm
+```
+
+On the desktop, enable **Settings → Sync → Combine machines** and save the
+desktop's path to the same folder. Refresh the widget after the first snapshot
+arrives. The VM command can run periodically, for example every 10 minutes
+with cron. Use an absolute path to the script and make sure `node` and
+`ccusage` are on the job's `PATH`. Append `claude` or `codex` to export a
+single provider. Keep one export job per device ID.
+
+The exporter publishes `vm-<device-id>.json` with token totals and up to 31
+days of history. It replaces that file on each successful run. ccusage runs
+offline, and the snapshot has no prompts, session identifiers, credentials,
+or project paths. VM usage adds to the main Claude and Codex rows. Prompt
+counts, session counts, model breakdowns and subscription limits still come
+from the collectors that provide those fields. Remove the VM's snapshot
+from the shared directory to stop including its usage.
