@@ -96,7 +96,7 @@ function calculateCost(input) {
         var pPrice = priceFor(provider, projModel)
         if (!pPrice) {
           projIncomplete = true
-          if (unknown.indexOf(projModel) < 0) unknown.push(projModel)
+          // A separate project scan can cover models outside the account period.
           continue
         }
         projUsd += bucketUsd(projModels[projModel], pPrice)
