@@ -535,7 +535,9 @@ Item {
     // argv, which any local user can read from /proc/<pid>/cmdline.
     // Until the private profile file is read, run without account settings:
     // the account runner then stays idle instead of pruning account records.
-    updateProcess.environment = root.profilesLoaded ? { "AGENT_USAGE_PLUS_PROFILES_JSON": root.profilesJson } : {}
+    var env = root.profilesLoaded ? { "AGENT_USAGE_PLUS_PROFILES_JSON": root.profilesJson } : {}
+    if (!root.projectTrackingEnabled) env["AGENT_USAGE_PLUS_PROJECT_TRACKING"] = "0"
+    updateProcess.environment = env
     updateProcess.command = boundedCommand(updateCommand(kind, agentIds), root.maxUpdateStderrBytes)
     updateProcess.running = true
   }
@@ -672,6 +674,14 @@ Item {
     return settings.providers[id].enabled !== false
   }
 
+  function providerMonthlyPrice(id) {
+    if (!settings || !settings.providers || !settings.providers[id]) return -1
+    var raw = settings.providers[id].monthlyPriceUsd
+    if (raw === null || raw === undefined || raw === "") return -1
+    var num = Number(raw)
+    return isFinite(num) && num >= 0 ? num : -1
+  }
+
   // The bar-widget slice of enabledProviders: same "enabled and has data"
   // list the panel's chip switcher uses, narrowed by `showInBar`.
   // `barRole` divides eligible providers into fixed and rotating slots.
@@ -724,6 +734,7 @@ Item {
   // threshold-crossing watch and Omarchy notification dispatch queue.
   readonly property bool notificationsEnabled: booleanSetting("notificationsEnabled", false)
   readonly property bool openInDetailedView: booleanSetting("openInDetailedView", false)
+  readonly property bool projectTrackingEnabled: booleanSetting("projectTrackingEnabled", true)
   // Presentation only: the UI may show the available complement, while
   // collectors and internal threshold comparisons retain their canonical
   // used fractions so switching modes never changes when a warning fires.
@@ -899,6 +910,19 @@ Item {
     var v = value === "icon" || value === "iconPercent" ? value : "full"
     setProviderField(id, "barLabelMode", v)
   }
+
+  function setProviderMonthlyPrice(id, value) {
+    if (value === null || value === undefined || String(value).trim() === "") {
+      setProviderField(id, "monthlyPriceUsd", null)
+      return
+    }
+    var num = Number(value)
+    if (!isFinite(num) || num < 0) {
+      setProviderField(id, "monthlyPriceUsd", null)
+      return
+    }
+    setProviderField(id, "monthlyPriceUsd", Math.round(num * 100) / 100)
+  }
   function setBarCycleIntervalSec(value) {
     writeSetting("barCycleIntervalSec", String(Math.max(3, Math.min(120, Math.round(Number(value))))))
   }
@@ -913,6 +937,10 @@ Item {
 
   function setOpenInDetailedView(value) {
     writeSetting("openInDetailedView", JSON.stringify(!!value))
+  }
+
+  function setProjectTrackingEnabled(value) {
+    writeSetting("projectTrackingEnabled", JSON.stringify(!!value))
   }
 
   function setShowAvailablePercentage(value) {

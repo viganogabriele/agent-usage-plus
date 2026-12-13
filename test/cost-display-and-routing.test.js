@@ -62,12 +62,12 @@ test("panel guards optional cost values before evaluating a hidden card", () => 
   assert.doesNotMatch(source, /text:\s*root\.formatUsd\(root\.cost\.estimateUsd\)/)
   assert.match(source, /visible:\s*!!root\.provider/)
   assert.match(source, /text:\s*!root\.cost/)
-  assert.match(source, /root\.cost\s*\?\s*root\.formatUsd\(root\.cost\.estimateUsd\)\s*:\s*"—"/)
+  assert.match(source, /root\.cost\s*\?\s*root\.formatUsd\(root\.costPeriodSummary\s*\?\s*root\.costPeriodSummary\.totalUsd\s*:\s*root\.cost\.estimateUsd\)\s*:\s*"—"/)
 })
 
 test("panel displays the collector cost period next to the estimate", () => {
   // The period rides in the card title's right-aligned note, in words.
-  assert.match(readCostCard(), /text: "At API prices"\s*\n\s*note:\s*root\.cost \? root\.costPeriodLabel\(root\.cost\.period\)/)
+  assert.match(readCostCard(), /text: "At API prices"\s*\n\s*note:[\s\S]*?root\.costPeriodLabel\(root\.cost\.period\)/)
 })
 
 test("cost details keep the partial disclosure neutral, singular, and only shown when actionable", () => {
@@ -114,8 +114,19 @@ test("cost average uses the provider's recorded days when collectors omit byDay"
   const source = fs.readFileSync(panel, "utf8")
 
   assert.match(source, /CostAnalytics\.summary\(cost, provider\)/)
-  assert.match(source, /root\.costSummary\.hasDailyAverage/)
-  assert.match(source, /root\.costSummary\.averageDailyUsd/)
+  assert.match(source, /CostAnalytics\.periodSummary\(cost, provider, root\.costPeriod/)
+  assert.match(source, /root\.costPeriodSummary\.hasDailyAverage/)
+  assert.match(source, /root\.costPeriodSummary\.averageDailyUsd/)
+})
+
+test("cost view includes selectable usage periods and subscription value analytics", () => {
+  const source = readCostCard()
+
+  assert.match(source, /id: costPeriodSelector/)
+  assert.match(source, /id: costCustomRangeBar/)
+  assert.match(source, /id: subscriptionValueCard/)
+  assert.match(source, /root\.shortHistoryDate\(plan\.reachedOn\)/)
+  assert.doesNotMatch(source, /Value recovered|subscription value recovered/)
 })
 
 test("details expansion animates popup height to avoid a re-anchor snap", () => {

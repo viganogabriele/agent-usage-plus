@@ -300,6 +300,7 @@ class CollectorParsingTests(unittest.TestCase):
         self.assertEqual(record["limits"], [])
         self.assertNotIn("balance", record)
 
+    @patch.dict("os.environ", {"AGENT_USAGE_PLUS_PROJECT_TRACKING": "0"})
     def test_transcript_cost_decorator_uses_complete_known_model_pricing(self) -> None:
         record = decorate({
             "id": "claude",
@@ -316,6 +317,7 @@ class CollectorParsingTests(unittest.TestCase):
         self.assertEqual(record["cost"]["estimateUsd"], 14.7)
         self.assertEqual(record["cost"]["activeDays"], 4)
 
+    @patch.dict("os.environ", {"AGENT_USAGE_PLUS_PROJECT_TRACKING": "0"})
     def test_transcript_cost_decorator_labels_a_partial_unknown_model_total(self) -> None:
         record = decorate({
             "id": "codex",

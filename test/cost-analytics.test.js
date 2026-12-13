@@ -122,3 +122,156 @@ test("providerRows reports usageKind 'none' for a cost-only provider with no lim
   assert.equal(rows[0].hasCost, true)
   assert.equal(rows[0].estimateUsd, 4.2)
 })
+
+test("periodSummary slices byDay into today, week, month, custom, and all-time windows", () => {
+  const now = new Date(2026, 11, 8, 12, 0, 0) // Tue 2026-12-08
+  const cost = {
+    estimateUsd: 250,
+    period: "All time",
+    byModel: [{ model: "claude-sonnet-5", usd: 250, tokens: 10000 }],
+    byDay: [
+      { date: "2026-11-28", usd: 20 },
+      { date: "2026-12-01", usd: 15 },
+      { date: "2026-12-06", usd: 10 }, // Sunday (previous week)
+      { date: "2026-12-07", usd: 30 }, // Monday (this week)
+      { date: "2026-12-08", usd: 45 }, // Tuesday (today)
+    ],
+  }
+
+  const today = CostAnalytics.periodSummary(cost, null, "today", { now })
+  assert.equal(today.hasPeriodData, true)
+  assert.equal(today.totalUsd, 45)
+  assert.equal(today.days.length, 1)
+  assert.equal(today.spanDays, 1)
+
+  const week = CostAnalytics.periodSummary(cost, null, "week", { now })
+  assert.equal(week.totalUsd, 75) // Dec 7 + Dec 8
+  assert.equal(week.days.length, 2)
+  assert.equal(week.spanDays, 2) // Mon + Tue
+
+  const month = CostAnalytics.periodSummary(cost, null, "month", { now })
+  assert.equal(month.totalUsd, 100) // Dec 1 + 6 + 7 + 8
+  assert.equal(month.days.length, 4)
+  assert.equal(month.spanDays, 8)
+  assert.equal(month.daysInMonth, 31)
+  assert.ok(Math.abs(month.projectedMonthUsd - (100 / 8) * 31) < 1e-9)
+
+  const custom = CostAnalytics.periodSummary(cost, null, "custom", {
+    now,
+    startDate: "2026-11-28",
+    endDate: "2026-12-06",
+  })
+  assert.equal(custom.totalUsd, 45)
+  assert.equal(custom.days.length, 3)
+  assert.equal(custom.spanDays, 9)
+
+  const all = CostAnalytics.periodSummary(cost, null, "all", { now })
+  assert.equal(all.totalUsd, 250)
+  assert.equal(all.days.length, 5)
+  assert.equal(all.periodLabel, "All time")
+})
+
+test("periodSummary reports hasPeriodData false when byDay is unavailable for sub-periods", () => {
+  const now = new Date(2026, 11, 8, 12, 0, 0)
+  const cost = { estimateUsd: 40, period: "30d", byModel: [], byDay: [] }
+
+  const month = CostAnalytics.periodSummary(cost, { activeDays: 5 }, "month", { now })
+  assert.equal(month.hasPeriodData, false)
+  assert.equal(month.totalUsd, 0)
+
+  const all = CostAnalytics.periodSummary(cost, { activeDays: 5 }, "all", { now })
+  assert.equal(all.hasPeriodData, true)
+  assert.equal(all.totalUsd, 40)
+})
+
+test("suggestedMonthlyPrice returns tier-aware defaults for subscription providers", () => {
+  assert.deepEqual(
+    CostAnalytics.suggestedMonthlyPrice({ providerId: "claude--work", brand: "claude", tierLabel: "Max 5x" }),
+    { priceUsd: 100, planLabel: "Claude Max" }
+  )
+  assert.deepEqual(
+    CostAnalytics.suggestedMonthlyPrice({ providerId: "claude", tierLabel: "Pro" }),
+    { priceUsd: 20, planLabel: "Claude Pro" }
+  )
+  assert.deepEqual(
+    CostAnalytics.suggestedMonthlyPrice({ providerId: "opencode-go" }),
+    { priceUsd: 20, planLabel: "OpenCode Go" }
+  )
+  assert.equal(
+    CostAnalytics.suggestedMonthlyPrice({ providerId: "openrouter" }),
+    null
+  )
+})
+
+test("plan comparison finds the first day cumulative API estimates reach the monthly price", () => {
+  const period = CostAnalytics.periodSummary({ byDay: [
+    { date: "2026-12-05", usd: 9 },
+    { date: "2026-11-30", usd: 80 },
+    { date: "2026-12-03", usd: 11 },
+    { date: "2026-12-06", usd: 170.78 },
+    { date: "2026-12-12", usd: 100 }
+  ] }, null, "month", { now: new Date(2026, 11, 8) })
+  assert.equal(CostAnalytics.subscriptionValue(period, 20).reachedOn, "2026-12-05")
+  assert.equal(CostAnalytics.subscriptionValue(period, 200).reachedOn, "")
+  assert.equal(CostAnalytics.subscriptionValue(period, 0).reachedOn, "")
+  assert.equal(CostAnalytics.subscriptionValue(period, null).hasPrice, false)
+  assert.equal(CostAnalytics.subscriptionValue({ periodId: "all" }, 20).hasPrice, false)
+  assert.ok(Math.abs(period.projectedMonthUsd - 190.78 * 31 / 8) < 1e-9)
+})
+
+test("short periods use the prorated price without claiming a monthly crossing", () => {
+  const plan = CostAnalytics.subscriptionValue({
+    periodId: "week", spanDays: 7, daysInMonth: 30, days: [{ date: "2026-12-01", usd: 200 }]
+  }, 100)
+  assert.equal(plan.isProrated, true)
+  assert.ok(Math.abs(plan.periodPriceUsd - 100 * 7 / 30) < 1e-9)
+  assert.equal(plan.reachedOn, "")
+})
+
+test("allProviderProjectRows combines projects across providers with shares, models, and recentDays", () => {
+  const rows = CostAnalytics.allProviderProjectRows([
+    {
+      providerId: "claude",
+      providerName: "Claude",
+      projectUsage: [
+        {
+          project: "agent-usage-plus",
+          tokens: 1000,
+          estimateUsd: 2.5,
+          byModel: { "claude-sonnet-5": { inputTokens: 800, outputTokens: 200 } },
+          recentDays: [{ date: "2026-12-08", tokens: 1000 }],
+        },
+      ],
+    },
+    {
+      providerId: "codex",
+      providerName: "Codex",
+      projectUsage: [
+        {
+          project: "agent-usage-plus",
+          tokens: 500,
+          estimateUsd: 1.5,
+          byModel: { "gpt-6.2-astra": { inputTokens: 500 } },
+          recentDays: [{ date: "2026-12-08", tokens: 500 }],
+        },
+        {
+          project: "other-repo",
+          tokens: 500,
+          estimateUsd: 1.0,
+          byModel: { "gpt-6.2-astra": { inputTokens: 500 } },
+          recentDays: [{ date: "2026-12-07", tokens: 500 }],
+        },
+      ],
+    },
+  ])
+
+  assert.equal(rows.length, 2)
+  assert.equal(rows[0].project, "agent-usage-plus")
+  assert.equal(rows[0].tokens, 1500)
+  assert.equal(rows[0].estimateUsd, 4.0)
+  assert.equal(rows[0].share, 1500 / 2000)
+  assert.equal(rows[0].usdShare, 4.0 / 5.0)
+  assert.equal(rows[0].providers.length, 2)
+  assert.equal(rows[0].models.length, 2)
+  assert.deepEqual(rows[0].recentDays, [{ date: "2026-12-08", tokens: 1500 }])
+})

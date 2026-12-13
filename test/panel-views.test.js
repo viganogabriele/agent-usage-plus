@@ -32,6 +32,7 @@ test("every detail card belongs to exactly one view", () => {
     "id: accountsCard": "usage",
     "id: activityCard": "activity",
     "id: historyCard": "activity",
+    "id: projectsCard": "activity",
     "id: tokenMixCard": "models",
     "id: detailModelSection": "models",
     "id: costSection": "cost"

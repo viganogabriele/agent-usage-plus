@@ -79,28 +79,68 @@ function calculateCost(input) {
 
   byModel.sort(function(a, b) { return b.usd - a.usd })
   byDay.sort(function(a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0 })
+
+  var projects = options.projectModelUsage && typeof options.projectModelUsage === "object"
+    ? options.projectModelUsage : null
+  var byProject = []
+  if (projects) {
+    for (var proj in projects) {
+      var projModels = projects[proj] || {}
+      var projUsd = 0
+      var projTokens = 0
+      var projIncomplete = false
+      for (var projModel in projModels) {
+        var pt = bucketTokens(projModels[projModel])
+        if (pt === 0) continue
+        projTokens += pt
+        var pPrice = priceFor(provider, projModel)
+        if (!pPrice) {
+          projIncomplete = true
+          // A separate project scan can cover models outside the account period.
+          continue
+        }
+        projUsd += bucketUsd(projModels[projModel], pPrice)
+      }
+      if (projTokens > 0) {
+        byProject.push({
+          project: String(proj),
+          usd: projUsd,
+          tokens: Math.round(projTokens),
+          incomplete: projIncomplete
+        })
+      }
+    }
+    byProject.sort(function(a, b) {
+      if (b.usd !== a.usd) return b.usd - a.usd
+      return b.tokens - a.tokens
+    })
+  }
+
+  var costBlock = pricedTokens === 0 && unknown.length > 0 ? null : {
+    estimateUsd: total,
+    period: String(options.period || ""),
+    pricingVersion: Catalogue.version,
+    byModel: byModel,
+    byDay: byDay,
+    incomplete: unknown.length > 0,
+    unknownModels: unknown.sort(),
+    pricedTokens: Math.round(pricedTokens),
+    unpricedTokens: Math.round(unpricedTokens),
+    // The base transcript collector knows how many distinct days its
+    // aggregate covers even when it cannot retain a per-day/model matrix.
+    // Keep that bounded fact so the UI can still calculate a truthful
+    // average instead of displaying a broken zero.
+    activeDays: activeDayCount(options.activeDays)
+  }
+  if (costBlock && byProject.length > 0) costBlock.byProject = byProject
+
   return {
     pricingVersion: Catalogue.version,
     unknownModels: unknown.sort(),
     // Never turn an entirely unknown transcript into a fabricated $0. But
     // one unpriced internal model must not hide all of Codex's known usage.
     // The result explicitly marks that subtotal as partial.
-    cost: pricedTokens === 0 && unknown.length > 0 ? null : {
-      estimateUsd: total,
-      period: String(options.period || ""),
-      pricingVersion: Catalogue.version,
-      byModel: byModel,
-      byDay: byDay,
-      incomplete: unknown.length > 0,
-      unknownModels: unknown.sort(),
-      pricedTokens: Math.round(pricedTokens),
-      unpricedTokens: Math.round(unpricedTokens),
-      // The base transcript collector knows how many distinct days its
-      // aggregate covers even when it cannot retain a per-day/model matrix.
-      // Keep that bounded fact so the UI can still calculate a truthful
-      // average instead of displaying a broken zero.
-      activeDays: activeDayCount(options.activeDays)
-    }
+    cost: costBlock
   }
 }
 

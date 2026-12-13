@@ -109,3 +109,32 @@ test("calculate-api-cost exposes the same collector-safe JSON interface on stdin
   assert.equal(result.cost.estimateUsd, input.expected.estimateUsd)
   assert.deepEqual(result.unknownModels, [])
 })
+
+test("calculateCost prices projectModelUsage into cost.byProject when provided", () => {
+  const result = Cost.calculateCost({
+    provider: "claude",
+    period: "All time",
+    modelUsage: { "claude-sonnet-5": { inputTokens: 1000000 } },
+    projectModelUsage: {
+      "alpha-app": { "claude-sonnet-5": { inputTokens: 700000 } },
+      "beta-cli": { "claude-sonnet-5": { inputTokens: 300000 } },
+    },
+  })
+  assert.equal(result.cost.byProject.length, 2)
+  assert.equal(result.cost.byProject[0].project, "alpha-app")
+  assert.ok(Math.abs(result.cost.byProject[0].usd - 1.4) < 1e-9)
+  assert.equal(result.cost.byProject[1].project, "beta-cli")
+  assert.ok(Math.abs(result.cost.byProject[1].usd - 0.6) < 1e-9)
+})
+
+test("unpriced project-only models do not change account pricing coverage", () => {
+  const result = Cost.calculateCost({
+    provider: "claude",
+    modelUsage: { "claude-sonnet-5": { inputTokens: 1000000 } },
+    projectModelUsage: { demo: { "unknown-model": { inputTokens: 5 } } },
+  })
+  assert.equal(result.cost.byProject[0].incomplete, true)
+  assert.equal(result.cost.incomplete, false)
+  assert.deepEqual(result.cost.unknownModels, [])
+  assert.equal(result.cost.estimateUsd, 2)
+})

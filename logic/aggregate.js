@@ -257,7 +257,22 @@ function costValue(raw) {
   activeDays = isFinite(activeDays) && activeDays > 0
     ? Math.min(100000, Math.floor(activeDays)) : 0
 
-  return {
+  var byProjectIn = Array.isArray(raw.byProject) ? raw.byProject : []
+  var byProject = []
+  for (var p = 0; p < byProjectIn.length && byProject.length < 25; p++) {
+    var proj = byProjectIn[p] || {}
+    var projName = sanitizeProjectName(proj.project)
+    if (!projName) continue
+    var projUsd = Number(proj.usd)
+    byProject.push({
+      project: projName,
+      usd: isFinite(projUsd) && projUsd >= 0 ? projUsd : 0,
+      tokens: numberValue(proj.tokens),
+      incomplete: proj.incomplete === true
+    })
+  }
+
+  var result = {
     estimateUsd: estimateUsd,
     period: sanitizeDisplayText(raw.period, 20),
     pricingVersion: sanitizeDisplayText(raw.pricingVersion, 40),
@@ -271,6 +286,43 @@ function costValue(raw) {
     byModel: byModel,
     byDay: byDay
   }
+  if (byProject.length > 0) result.byProject = byProject
+  return result
+}
+
+function sanitizeProjectName(raw) {
+  var text = sanitizeDisplayText(raw, 64).replace(/[\/\\]+/g, "-").trim()
+  return text
+}
+
+function projectUsageValue(raw) {
+  if (!Array.isArray(raw) || raw.length === 0) return []
+  var out = []
+  for (var i = 0; i < raw.length && out.length < 25; i++) {
+    var entry = raw[i] || {}
+    var name = sanitizeProjectName(entry.project)
+    if (!name) continue
+    var tokens = numberValue(entry.tokens)
+    if (tokens <= 0) continue
+    var est = Number(entry.estimateUsd)
+    var hasUsd = entry.estimateUsd !== null && entry.estimateUsd !== undefined && isFinite(est) && est >= 0
+    var recentIn = Array.isArray(entry.recentDays) ? entry.recentDays : []
+    var recent = []
+    for (var d = 0; d < recentIn.length && recent.length < 31; d++) {
+      var day = recentIn[d] || {}
+      var ds = sanitizeDisplayText(day.date, 16)
+      var dt = numberValue(day.tokens)
+      if (ds && dt > 0) recent.push({ date: ds, tokens: dt })
+    }
+    out.push({
+      project: name,
+      tokens: tokens,
+      estimateUsd: hasUsd ? est : -1,
+      byModel: capModelUsage(entry.byModel),
+      recentDays: recent
+    })
+  }
+  return out
 }
 
 // ------------------------------------------------------------ day buckets
@@ -581,6 +633,8 @@ function mergeProviderDisplay(record, stats, aggregateMeta) {
     balance: balanceValue(record.balance),
     resetCredits: resetCreditsValue(record.resetCredits),
     cost: costValue(record.cost),
+    // Local-first only: never populated from synced snapshots.
+    projectUsage: projectUsageValue(record.projectUsage),
 
     todayPrompts: synced ? numberValue(stats.todayPrompts) : numberValue(record.todayPrompts),
     todaySessions: synced ? numberValue(stats.todaySessions) : numberValue(record.todaySessions),

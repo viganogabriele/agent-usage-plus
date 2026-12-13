@@ -79,7 +79,8 @@
       "colorfulUsageMeters": false,
       "warnThresholdPct": 75,
       "criticalThresholdPct": 90,
-      "historyDays": 30
+      "historyDays": 30,
+      "projectTrackingEnabled": true
     },
     "schema": [
       {
@@ -200,6 +201,13 @@
         "step": 1,
         "defaultValue": 30,
         "description": "Documents how much daily history a collector is expected to report in recentDays; the panel never fetches more than what's already in a record. See docs/collector-contract.md."
+      },
+      {
+        "key": "projectTrackingEnabled",
+        "type": "boolean",
+        "label": "Track usage by project",
+        "defaultValue": true,
+        "description": "Attribute local Claude and Codex transcript usage to normalized project/repository names. Never stores file paths, prompts, or synced snapshots."
       }
     ]
   },
