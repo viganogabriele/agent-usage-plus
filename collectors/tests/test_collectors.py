@@ -75,9 +75,11 @@ class CollectorParsingTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "too large"):
                 request_json("https://provider.example/usage")
 
-        depth = 20_000
-        deeply_nested = Response(b'{"data":' + b"[" * depth + b"]" * depth + b"}")
-        with patch("agent_usage_collectors.common.urlopen", return_value=deeply_nested):
+        # Python versions differ in where the JSON parser exhausts its stack.
+        with (
+            patch("agent_usage_collectors.common.urlopen", return_value=Response(b"{}")),
+            patch("agent_usage_collectors.common.json.loads", side_effect=RecursionError),
+        ):
             with self.assertRaisesRegex(ValueError, "nested too deeply"):
                 request_json("https://provider.example/usage")
 
