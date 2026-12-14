@@ -1,7 +1,7 @@
 """Decorate an existing Claude/Codex transcript collector with API pricing.
 
-Omarchy already owns the mature transcript scanners. This companion keeps
-that source of truth and only adds a derived ``cost`` block to its JSON; it
+Omarchy's scanners supply the base usage record. This companion adds derived
+API pricing and optional project attribution from a bounded local scan. It
 does not read credentials or make a network request.
 """
 

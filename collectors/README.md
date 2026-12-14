@@ -152,6 +152,16 @@ credentials, or usage to a network endpoint. A used model without an exact
 price is excluded from the subtotal and the resulting estimate is explicitly
 marked partial, never silently treated as zero.
 
+Project tracking is enabled by default and can be turned off in the widget or
+with `AGENT_USAGE_PLUS_PROJECT_TRACKING=0` for direct runs. On each refresh,
+project attribution walks at most 20,000 directory entries up to 16 levels
+deep and keeps the 4,000 most recently modified transcript files it finds.
+It reads up to 64 MiB, 100,000 lines, or 25,000 usage entries per provider
+scan, whichever comes first, and skips individual lines over 1 MiB. Codex
+active and archived sessions share these limits. Project totals and API
+estimates by project cover only the scanned history. The base collector
+supplies the provider-wide totals and quota independently.
+
 Run either wrapper directly to inspect the resulting record. The Claude
 wrapper runs Omarchy's packaged scanner through the free-reset reader above. For Codex or a custom scanner,
 point it at the preserved base executable:
