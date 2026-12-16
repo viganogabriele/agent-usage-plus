@@ -314,7 +314,7 @@ Panel {
 
   // Keep the ring's value and color tied to the same current allowance.
   function chipMeter(p) {
-    var w = currentBindingWindow(p)
+    var w = p && p.providerId === "agy" ? providerPrimaryWindow(p) : currentBindingWindow(p)
     var hasWindow = w && !windowIsStale(w)
     var credit = p ? p.balance : null
     if (credit && credit.funded > 0) {
@@ -2590,6 +2590,47 @@ Panel {
             }
           }
 
+          BorderSurface {
+            id: limitsSection
+            opacity: root.viewFade
+            visible: root.viewTab === "usage" && !root.settingsOpen && root.otherLimits.length > 0
+            width: parent.width
+            implicitHeight: limitsContent.implicitHeight + Style.space(28)
+            color: root.alpha(root.foreground, 0.035)
+            borderSpec: Border.flat(root.alpha(root.foreground, 0.12), 1)
+            radius: root.cardRadius
+
+            Column {
+              id: limitsContent
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              anchors.leftMargin: Style.space(14)
+              anchors.rightMargin: Style.space(14)
+              spacing: Style.space(10)
+
+              CardTitle {
+                width: parent.width
+                glyph: "󰓅"
+                text: root.ringWindows.length > 0 ? "Other limits" : "Allowance"
+                note: root.otherLimits.length > 1 ? root.otherLimits.length + " windows" : ""
+              }
+
+              Repeater {
+                // Indexed, so a refresh updates rows in place instead of
+                // rebuilding them (rebuilt rows re-animated and re-laid out).
+                model: (root.otherLimits).length
+
+                LimitRow {
+                  readonly property var modelData: (root.otherLimits)[index] || ({})
+                  required property int index
+                  width: limitsContent.width
+                  window: modelData
+                }
+              }
+            }
+          }
+
           // Upcoming resets across every provider, soonest first: which
           // allowance comes back next, and which will run out before it does.
           BorderSurface {
@@ -2792,47 +2833,6 @@ Panel {
                 color: root.dim
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.caption
-              }
-            }
-          }
-
-          BorderSurface {
-            id: limitsSection
-            opacity: root.viewFade
-            visible: root.viewTab === "usage" && !root.settingsOpen && root.otherLimits.length > 0
-            width: parent.width
-            implicitHeight: limitsContent.implicitHeight + Style.space(28)
-            color: root.alpha(root.foreground, 0.035)
-            borderSpec: Border.flat(root.alpha(root.foreground, 0.12), 1)
-            radius: root.cardRadius
-
-            Column {
-              id: limitsContent
-              anchors.left: parent.left
-              anchors.right: parent.right
-              anchors.verticalCenter: parent.verticalCenter
-              anchors.leftMargin: Style.space(14)
-              anchors.rightMargin: Style.space(14)
-              spacing: Style.space(10)
-
-              CardTitle {
-                width: parent.width
-                glyph: "󰓅"
-                text: root.ringWindows.length > 0 ? "Other limits" : "Allowance"
-                note: root.otherLimits.length > 1 ? root.otherLimits.length + " windows" : ""
-              }
-
-              Repeater {
-                // Indexed, so a refresh updates rows in place instead of
-                // rebuilding them (rebuilt rows re-animated and re-laid out).
-                model: (root.otherLimits).length
-
-                LimitRow {
-                  readonly property var modelData: (root.otherLimits)[index] || ({})
-                  required property int index
-                  width: limitsContent.width
-                  window: modelData
-                }
               }
             }
           }
@@ -6506,9 +6506,7 @@ Panel {
       if (creditMode || stale || full || !pace) return ""
       if (runsOut && pace.runsOutInMs === 0) return "Refresh to check usage"
       if (runsOut) return "Runs out " + root.formatDuration(Math.max(0, resetMs - pace.runsOutInMs)) + " before reset"
-      if (pace.status === "idle" || !(pace.projected >= 0)) return ""
-      var used = Math.min(99, Math.round(pace.projected * 100))
-      return usage.showAvailablePercentage ? "~" + (100 - used) + "% left at reset" : "~" + used + "% used by reset"
+      return ""
     }
     readonly property string detail: {
       if (creditMode || !window) return ""
