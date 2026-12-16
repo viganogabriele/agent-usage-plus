@@ -1995,9 +1995,10 @@ Panel {
                   anchors.verticalCenter: parent.verticalCenter
                   width: Math.max(0, parent.width - (planPill.visible ? planPill.width + parent.spacing : 0))
                   text: root.settingsOpen ? "Agent Usage Plus · saved to your bar config"
-                    : (root.provider ? root.updatedAgoText(root.provider) : "AI coding usage")
+                    : (root.manualRefresh && usage.updating ? "Refreshing…"
+                      : (root.provider ? root.updatedAgoText(root.provider) : "AI coding usage"))
                   textFormat: Text.PlainText
-                  color: root.dim
+                  color: !root.settingsOpen && root.manualRefresh && usage.updating ? root.accentText : root.dim
                   font.family: root.fontFamily
                   font.pixelSize: Style.font.caption
                   elide: Text.ElideRight
