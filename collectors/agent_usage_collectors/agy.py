@@ -754,7 +754,7 @@ def run_bounded_command(command: list[str], timeout_seconds: float, *, merge_std
         process.stdout.close()
 
 
-AGY_AUTH_PROBE_TIMEOUT_SECONDS = 5.0
+AGY_AUTH_PROBE_TIMEOUT_SECONDS = 10.0
 
 
 AGY_AUTH_STATE_SIGNED_IN = "signed_in"
@@ -795,7 +795,7 @@ def _agy_auth_state(agy_bin: str, timeout_seconds: float) -> str:
 def fetch_quota(
     record: dict[str, Any],
     command_override: list[str] | None = None,
-    timeout_seconds: float = 8.0,
+    timeout_seconds: float = 12.0,
 ) -> bool:
     """Runs `agy -p /usage --output-format json` and updates record with limits or problem status.
 
