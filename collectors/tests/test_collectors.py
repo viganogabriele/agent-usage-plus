@@ -1044,57 +1044,83 @@ class AgyCollectorTests(unittest.TestCase):
         self.assertEqual(empty["todayTotalTokens"], 0)
         self.assertEqual(empty["totalPrompts"], 0)
 
-    def test_fetch_quota_never_runs_print_mode_while_signed_out(self) -> None:
+    def test_fetch_quota_uses_usage_subcommand_and_guards_print_fallback(self) -> None:
         rec = lambda: agy.base_record("agy", "Antigravity", "Antigravity")
         with (
             tempfile.TemporaryDirectory() as empty_state_dir,
             patch("agent_usage_collectors.common.usage_dir", return_value=Path(empty_state_dir)),
             patch.object(shutil, "which", return_value="/usr/bin/agy"),
         ):
-            # `agy models` fails fast (no browser, no prompt) when signed out. That must
-            # be enough to report auth-missing without ever running `agy -p /usage`,
-            # which opens a browser and blocks waiting for OAuth when signed out.
-            with patch.object(agy, "run_bounded_command", return_value=(1, b"Please sign in")) as mock_run:
+            # Signed in on agy >= 1.6: single `agy usage --json` call, no `agy models`
+            # or `-p /usage` needed.
+            with patch.object(
+                agy,
+                "run_bounded_command",
+                return_value=(0, b'{"status": "SUCCESS", "command": {"data": {"groups": []}}}'),
+            ) as mock_run:
+                r = rec()
+                ok = agy.fetch_quota(r)
+                self.assertTrue(ok)
+                self.assertEqual(r["limits"], [])
+                mock_run.assert_called_once_with(["/usr/bin/agy", "usage", "--json"], 12.0)
+
+            # Signed out: `agy usage --json` fails fast (no browser), then `agy models`
+            # confirms sign-out without ever running `agy -p /usage`.
+            with patch.object(
+                agy,
+                "run_bounded_command",
+                side_effect=[(1, b""), (1, b"Please sign in")],
+            ) as mock_run:
                 r = rec()
                 ok = agy.fetch_quota(r)
                 self.assertFalse(ok)
                 self.assertEqual(r["usageStatusText"], "Waiting for agy")
                 self.assertEqual(r["authHelpText"], agy.AUTH_HELP)
                 self.assertFalse(r["ready"])
-                mock_run.assert_called_once_with(
-                    ["/usr/bin/agy", "models"], agy.AGY_AUTH_PROBE_TIMEOUT_SECONDS, merge_stderr=True
-                )
+                self.assertEqual(mock_run.call_count, 2)
+                self.assertEqual(mock_run.call_args_list[0].args[0], ["/usr/bin/agy", "usage", "--json"])
+                self.assertEqual(mock_run.call_args_list[1].args[0], ["/usr/bin/agy", "models"])
+                self.assertEqual(mock_run.call_args_list[1].kwargs, {"merge_stderr": True})
 
-            # A timeout, launch failure, or unrecognized non-zero exit on the probe
-            # itself is a transport problem, not a confirmed sign-out — it must never
-            # be reported as "sign in" (which would be misleading), and it must still
-            # never let a `-p /usage` attempt through while auth state is unknown.
-            with patch.object(agy, "run_bounded_command", side_effect=agy.subprocess.TimeoutExpired(["agy", "models"], 5)) as mock_run:
+            # Timeout on `agy usage --json` reports quota unavailable immediately.
+            with patch.object(agy, "run_bounded_command", side_effect=agy.subprocess.TimeoutExpired(["agy", "usage", "--json"], 12)) as mock_run:
                 r = rec()
                 self.assertFalse(agy.fetch_quota(r))
                 self.assertEqual(r["usageStatusText"], agy.STATUS_QUOTA_UNAVAILABLE)
                 self.assertNotEqual(r["usageStatusText"], "Waiting for agy")
                 mock_run.assert_called_once()
 
-            with patch.object(agy, "run_bounded_command", return_value=(127, b"command not found")) as mock_run:
-                r = rec()
-                self.assertFalse(agy.fetch_quota(r))
-                self.assertEqual(r["usageStatusText"], agy.STATUS_QUOTA_UNAVAILABLE)
-                mock_run.assert_called_once()
-
-            # Signed in: the probe succeeds, so the real usage probe still runs.
+            # Unrecognized non-zero exit on `agy models` is a transport problem, not sign-out,
+            # and still never lets `-p /usage` run while auth state is unknown.
             with patch.object(
                 agy,
                 "run_bounded_command",
-                side_effect=[(0, b""), (0, b'{"status": "SUCCESS", "command": {"data": {"groups": []}}}')],
+                side_effect=[(1, b""), (127, b"command not found")],
+            ) as mock_run:
+                r = rec()
+                self.assertFalse(agy.fetch_quota(r))
+                self.assertEqual(r["usageStatusText"], agy.STATUS_QUOTA_UNAVAILABLE)
+                self.assertEqual(mock_run.call_count, 2)
+
+            # Older agy CLI without `usage` subcommand: `agy usage --json` exits non-zero,
+            # `agy models` confirms signed-in, and `-p /usage` fallback succeeds.
+            with patch.object(
+                agy,
+                "run_bounded_command",
+                side_effect=[
+                    (2, b""),
+                    (0, b""),
+                    (0, b'{"status": "SUCCESS", "command": {"data": {"groups": []}}}'),
+                ],
             ) as mock_run:
                 r = rec()
                 ok = agy.fetch_quota(r)
                 self.assertTrue(ok)
                 self.assertEqual(r["limits"], [])
-                self.assertEqual(mock_run.call_count, 2)
-                self.assertEqual(mock_run.call_args_list[0].args[0], ["/usr/bin/agy", "models"])
-                self.assertEqual(mock_run.call_args_list[1].args[0], ["/usr/bin/agy", "-p", "/usage", "--output-format", "json"])
+                self.assertEqual(mock_run.call_count, 3)
+                self.assertEqual(mock_run.call_args_list[0].args[0], ["/usr/bin/agy", "usage", "--json"])
+                self.assertEqual(mock_run.call_args_list[1].args[0], ["/usr/bin/agy", "models"])
+                self.assertEqual(mock_run.call_args_list[2].args[0], ["/usr/bin/agy", "-p", "/usage", "--output-format", "json"])
 
     def test_fetch_quota_handles_cli_failures(self) -> None:
         rec = lambda: agy.base_record("agy", "Antigravity", "Antigravity")
