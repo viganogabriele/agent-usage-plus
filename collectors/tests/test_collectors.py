@@ -1087,6 +1087,7 @@ class AgyCollectorTests(unittest.TestCase):
                 r = rec()
                 self.assertFalse(agy.fetch_quota(r))
                 self.assertEqual(r["usageStatusText"], agy.STATUS_QUOTA_UNAVAILABLE)
+                self.assertTrue(r.get("retryAdvised"))
                 self.assertNotEqual(r["usageStatusText"], "Waiting for agy")
                 mock_run.assert_called_once()
 
@@ -1100,6 +1101,7 @@ class AgyCollectorTests(unittest.TestCase):
                 r = rec()
                 self.assertFalse(agy.fetch_quota(r))
                 self.assertEqual(r["usageStatusText"], agy.STATUS_QUOTA_UNAVAILABLE)
+                self.assertTrue(r.get("retryAdvised"))
                 self.assertEqual(mock_run.call_count, 2)
 
             # Older agy CLI without `usage` subcommand: `agy usage --json` exits non-zero,
@@ -1121,6 +1123,18 @@ class AgyCollectorTests(unittest.TestCase):
                 self.assertEqual(mock_run.call_args_list[0].args[0], ["/usr/bin/agy", "usage", "--json"])
                 self.assertEqual(mock_run.call_args_list[1].args[0], ["/usr/bin/agy", "models"])
                 self.assertEqual(mock_run.call_args_list[2].args[0], ["/usr/bin/agy", "-p", "/usage", "--output-format", "json"])
+
+            # Failure on the `-p /usage` fallback path reports quota unavailable without retryAdvised.
+            with patch.object(
+                agy,
+                "run_bounded_command",
+                side_effect=[(2, b""), (0, b""), (1, b"")],
+            ) as mock_run:
+                r = rec()
+                self.assertFalse(agy.fetch_quota(r))
+                self.assertEqual(r["usageStatusText"], agy.STATUS_QUOTA_UNAVAILABLE)
+                self.assertFalse(r.get("retryAdvised", False))
+                self.assertEqual(mock_run.call_count, 3)
 
     def test_fetch_quota_handles_cli_failures(self) -> None:
         rec = lambda: agy.base_record("agy", "Antigravity", "Antigravity")

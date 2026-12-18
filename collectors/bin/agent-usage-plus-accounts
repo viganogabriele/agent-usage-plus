@@ -104,14 +104,13 @@ SYSTEM_BIN = Path("/usr/share/omarchy/bin")
 def resolve_base_collector(provider: str, original_home: Path) -> Path:
     env_var = f"AGENT_USAGE_PLUS_{provider.upper()}_BASE_COLLECTOR"
     configured = os.environ.get(env_var)
-    if configured:
-        return Path(configured)
     bin_dir = ROOT / "bin"
     omarchy_bin = Path(os.environ.get("OMARCHY_PATH") or "/usr/share/omarchy") / "bin"
     system_collector = SYSTEM_BIN / f"omarchy-agent-usage-{provider}"
     saved_name = f"agent-usage-plus-base-{provider}"
     wrapper_names = (f"omarchy-agent-usage-{provider}-cost", f"omarchy-agent-usage-{provider}-compat")
-    candidates = [
+    candidates = [Path(configured)] if configured else []
+    candidates += [
         omarchy_bin / f"omarchy-agent-usage-{provider}",
         system_collector,
         omarchy_bin / saved_name,

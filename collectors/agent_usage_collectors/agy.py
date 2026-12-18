@@ -1,7 +1,8 @@
 """Antigravity (AGY) usage collector.
 
 Combines local session/token stats read from Antigravity conversation SQLite
-databases with quota allowances from `agy -p /usage --output-format json`.
+databases with quota allowances from `agy usage --json` (falling back to
+`agy models` + `agy -p /usage --output-format json`).
 Reads only: never writes to conversation databases.
 """
 
@@ -861,7 +862,7 @@ def fetch_quota(
 
         try:
             payload = json.loads(stdout)
-        except (UnicodeDecodeError, ValueError, TypeError):
+        except (UnicodeDecodeError, ValueError, TypeError, RecursionError):
             endpoint_problem(record, status=STATUS_QUOTA_UNAVAILABLE, help_text="agy returned invalid JSON")
             return False
 
