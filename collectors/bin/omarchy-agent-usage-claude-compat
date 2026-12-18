@@ -41,24 +41,32 @@ def base_candidates() -> list[Path]:
     omarchy_bin = Path(os.environ.get("OMARCHY_PATH") or "/usr/share/omarchy") / "bin"
     paths = [Path(configured)] if configured else []
     paths += [
-        Path.home() / ".local/bin" / SAVED_NAME,
-        omarchy_bin / SAVED_NAME,
         omarchy_bin / "omarchy-agent-usage-claude",
         SYSTEM_COLLECTOR,
+        omarchy_bin / SAVED_NAME,
+        Path.home() / ".local/bin" / SAVED_NAME,
     ]
     return paths
+
+
+def _is_plugin_wrapper(resolved: Path) -> bool:
+    return resolved.parent == HERE or resolved.name in (
+        "omarchy-agent-usage-claude-cost",
+        "omarchy-agent-usage-claude-compat",
+    )
 
 
 def resolve_base() -> Path | None:
     """The first Omarchy collector that is not one of this plugin's wrappers.
 
-    ``install.sh --with-transcript-cost`` replaces Omarchy's collector with a
-    symlink to omarchy-agent-usage-claude-cost, which runs this file: running
-    that link as the base would recurse.
+    Prefer Omarchy's live packaged collector so package updates take effect
+    immediately; fall back to an ``install.sh --with-transcript-cost`` backup
+    only when the packaged path is missing or points to one of this plugin's
+    own wrappers (which would recurse).
     """
     for path in base_candidates():
         try:
-            if path.is_file() and path.resolve().parent != HERE:
+            if path.is_file() and not _is_plugin_wrapper(path.resolve()):
                 return path
         except OSError:
             continue

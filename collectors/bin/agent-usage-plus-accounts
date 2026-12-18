@@ -98,11 +98,41 @@ def account_directory(account_id: str) -> Path:
     return directory
 
 
+SYSTEM_BIN = Path("/usr/share/omarchy/bin")
+
+
+def resolve_base_collector(provider: str, original_home: Path) -> Path:
+    env_var = f"AGENT_USAGE_PLUS_{provider.upper()}_BASE_COLLECTOR"
+    configured = os.environ.get(env_var)
+    if configured:
+        return Path(configured)
+    bin_dir = ROOT / "bin"
+    omarchy_bin = Path(os.environ.get("OMARCHY_PATH") or "/usr/share/omarchy") / "bin"
+    system_collector = SYSTEM_BIN / f"omarchy-agent-usage-{provider}"
+    saved_name = f"agent-usage-plus-base-{provider}"
+    wrapper_names = (f"omarchy-agent-usage-{provider}-cost", f"omarchy-agent-usage-{provider}-compat")
+    candidates = [
+        omarchy_bin / f"omarchy-agent-usage-{provider}",
+        system_collector,
+        omarchy_bin / saved_name,
+        original_home / ".local/bin" / saved_name,
+    ]
+    for path in candidates:
+        try:
+            resolved = path.resolve()
+            if path.is_file() and resolved.parent != bin_dir and resolved.name not in wrapper_names:
+                return path
+        except OSError:
+            continue
+    return system_collector
+
+
 def collector_environment(account_id: str, provider: str, path: str = "") -> dict[str, str]:
     native = Path(path).expanduser() if path else None
     if native is not None and (not native.is_absolute() or not native.is_dir()):
         raise ValueError("Account path must be an existing absolute directory")
     directory = account_directory(account_id)
+    original_home = Path.home()
     environment = os.environ.copy()
     environment.pop("AGENT_USAGE_PLUS_PROFILES_JSON", None)
     for name in AUTH_ENV[provider]:
@@ -120,9 +150,7 @@ def collector_environment(account_id: str, provider: str, path: str = "") -> dic
     environment.update(HOME=str(scan_home), XDG_DATA_HOME=str(scan_data), XDG_CACHE_HOME=str(scan_cache))
     if provider == "claude":
         environment["CLAUDE_CONFIG_DIR"] = str(native or directory / "claude")
-        original_home = Path.home()
-        saved = original_home / ".local/bin/agent-usage-plus-base-claude"
-        environment["AGENT_USAGE_PLUS_CLAUDE_BASE_COLLECTOR"] = str(saved if saved.is_file() else Path("/usr/share/omarchy/bin/omarchy-agent-usage-claude"))
+        environment["AGENT_USAGE_PLUS_CLAUDE_BASE_COLLECTOR"] = str(resolve_base_collector("claude", original_home))
     else:
         codex_home = native or directory / "codex"
         if not native and codex_home.is_symlink():
@@ -136,9 +164,7 @@ def collector_environment(account_id: str, provider: str, path: str = "") -> dic
             config.write_text('cli_auth_credentials_store = "file"\n', encoding="utf-8")
             config.chmod(0o600)
         environment["CODEX_HOME"] = str(codex_home)
-        original_home = Path.home()
-        saved = original_home / ".local/bin/agent-usage-plus-base-codex"
-        environment["AGENT_USAGE_PLUS_CODEX_BASE_COLLECTOR"] = str(saved if saved.is_file() else Path("/usr/share/omarchy/bin/omarchy-agent-usage-codex"))
+        environment["AGENT_USAGE_PLUS_CODEX_BASE_COLLECTOR"] = str(resolve_base_collector("codex", original_home))
     return environment
 
 

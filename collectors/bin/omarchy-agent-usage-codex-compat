@@ -18,20 +18,46 @@ import os
 import sys
 
 
+HERE = Path(__file__).resolve().parent
 SYSTEM_COLLECTOR = Path("/usr/share/omarchy/bin/omarchy-agent-usage-codex")
-SAVED_COLLECTOR = Path.home() / ".local/bin/agent-usage-plus-base-codex"
-# install.sh --with-transcript-cost moves the collector Omarchy had installed
-# aside as this backup before symlinking omarchy-agent-usage-codex-cost in
-# its place; omarchy-agent-usage-codex-cost then prefers running the backup
-# over the packaged path when both exist. That backup is a snapshot from
-# install time, not a live file - it never picks up an Omarchy package
-# update or a patch added to PATCHES below on its own, so this must resolve
-# the same file cost's `base` would pick and re-patch it fresh every run;
-# resolving PACKAGED_COLLECTOR to the live path here alone is not enough.
-PACKAGED_COLLECTOR = Path(
-    os.environ.get("AGENT_USAGE_PLUS_CODEX_BASE_COLLECTOR")
-    or (SAVED_COLLECTOR if SAVED_COLLECTOR.is_file() else SYSTEM_COLLECTOR)
-)
+SAVED_NAME = "agent-usage-plus-base-codex"
+
+
+def base_candidates():
+    configured = os.environ.get("AGENT_USAGE_PLUS_CODEX_BASE_COLLECTOR")
+    omarchy_bin = Path(os.environ.get("OMARCHY_PATH") or "/usr/share/omarchy") / "bin"
+    paths = [Path(configured)] if configured else []
+    paths += [
+        omarchy_bin / "omarchy-agent-usage-codex",
+        SYSTEM_COLLECTOR,
+        omarchy_bin / SAVED_NAME,
+        Path.home() / ".local/bin" / SAVED_NAME,
+    ]
+    return paths
+
+
+def _is_plugin_wrapper(resolved):
+    return resolved.parent == HERE or resolved.name in (
+        "omarchy-agent-usage-codex-cost",
+        "omarchy-agent-usage-codex-compat",
+    )
+
+
+def resolve_base():
+    """The first Omarchy collector that is not one of this plugin's wrappers.
+
+    Prefer Omarchy's live packaged collector so package updates (such as
+    rate-limit reset credits) take effect immediately; fall back to an
+    install.sh ``agent-usage-plus-base-codex`` backup only when the packaged
+    path is missing or points to one of this plugin's own wrappers.
+    """
+    for path in base_candidates():
+        try:
+            if path.is_file() and not _is_plugin_wrapper(path.resolve()):
+                return path
+        except OSError:
+            continue
+    return None
 
 # Each patch is applied independently: skipped once upstream carries the fix
 # itself (OLD absent), applied when OLD appears exactly once, and refused
@@ -158,8 +184,12 @@ def reset_credits(result, now=None):
 
 
 def main():
+    base = resolve_base()
+    if base is None:
+        print("Codex compatibility collector unavailable: Omarchy's Codex collector was not found", file=sys.stderr)
+        return 1
     try:
-        source = PACKAGED_COLLECTOR.read_text(encoding="utf-8")
+        source = base.read_text(encoding="utf-8")
     except OSError as exc:
         print(f"Codex compatibility collector unavailable: {exc}", file=sys.stderr)
         return 1
@@ -194,10 +224,10 @@ def main():
     install_safe_redirects()
     namespace = {
         "__name__": "__main__",
-        "__file__": str(PACKAGED_COLLECTOR),
+        "__file__": str(base),
         "agent_usage_plus_reset_credits": reset_credits,
     }
-    exec(compile(replacement, str(PACKAGED_COLLECTOR), "exec"), namespace)
+    exec(compile(replacement, str(base), "exec"), namespace)
     return 0
 
 
