@@ -63,6 +63,38 @@ class AccountCollectorTests(unittest.TestCase):
                 config = Path(environment["CODEX_HOME"]) / "config.toml"
                 self.assertEqual(config.read_text(), 'cli_auth_credentials_store = "file"\n')
 
+    def test_resolve_base_collector_prefers_packaged_over_stale_backup(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            omarchy = Path(temporary) / "omarchy"
+            omarchy_bin = omarchy / "bin"
+            omarchy_bin.mkdir(parents=True)
+            packaged = omarchy_bin / "omarchy-agent-usage-codex"
+            packaged.write_text("#!/usr/bin/env python3\n")
+            home = Path(temporary) / "home"
+            saved = home / ".local/bin/agent-usage-plus-base-codex"
+            saved.parent.mkdir(parents=True)
+            saved.write_text("#!/usr/bin/env python3\n")
+            with patch.dict(os.environ, {"OMARCHY_PATH": str(omarchy)}, clear=False):
+                os.environ.pop("AGENT_USAGE_PLUS_CODEX_BASE_COLLECTOR", None)
+                self.assertEqual(accounts.resolve_base_collector("codex", home), packaged)
+
+    def test_resolve_base_collector_falls_back_when_packaged_is_plugin_wrapper(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            omarchy = Path(temporary) / "omarchy"
+            omarchy_bin = omarchy / "bin"
+            omarchy_bin.mkdir(parents=True)
+            wrapper = Path(temporary) / "installed/bin/omarchy-agent-usage-codex-cost"
+            wrapper.parent.mkdir(parents=True)
+            wrapper.write_text("#!/usr/bin/env python3\n")
+            packaged = omarchy_bin / "omarchy-agent-usage-codex"
+            packaged.symlink_to(wrapper)
+            saved = omarchy_bin / "agent-usage-plus-base-codex"
+            saved.write_text("#!/usr/bin/env python3\n")
+            with patch.dict(os.environ, {"OMARCHY_PATH": str(omarchy)}, clear=False), \
+                 patch.object(accounts, "SYSTEM_BIN", omarchy_bin):
+                os.environ.pop("AGENT_USAGE_PLUS_CODEX_BASE_COLLECTOR", None)
+                self.assertEqual(accounts.resolve_base_collector("codex", Path(temporary) / "home"), saved)
+
     def test_rewrites_only_public_record_identity(self):
         with tempfile.TemporaryDirectory() as temporary:
             output = json.dumps({"id": "claude", "name": "Claude Code", "limits": [{"percent": .4}]})

@@ -201,6 +201,39 @@ class BaseResolutionTests(unittest.TestCase):
             with mock.patch.object(compat, "base_candidates", return_value=[looped]):
                 self.assertIsNone(compat.resolve_base())
 
+    def test_prefers_packaged_collector_over_stale_saved_backup(self):
+        with tempfile.TemporaryDirectory() as root:
+            omarchy = Path(root) / "omarchy"
+            omarchy_bin = omarchy / "bin"
+            omarchy_bin.mkdir(parents=True)
+            packaged = omarchy_bin / "omarchy-agent-usage-claude"
+            packaged.write_text("#!/usr/bin/env python3\n")
+            home = Path(root) / "home"
+            saved_dir = home / ".local/bin"
+            saved_dir.mkdir(parents=True)
+            saved = saved_dir / "agent-usage-plus-base-claude"
+            saved.write_text("#!/usr/bin/env python3\n")
+            with mock.patch.dict(os.environ, {"OMARCHY_PATH": str(omarchy), "HOME": str(home)}, clear=False):
+                os.environ.pop("AGENT_USAGE_PLUS_CLAUDE_BASE_COLLECTOR", None)
+                self.assertEqual(compat.resolve_base(), packaged)
+
+    def test_falls_back_to_saved_backup_when_packaged_is_installed_wrapper(self):
+        with tempfile.TemporaryDirectory() as root:
+            omarchy = Path(root) / "omarchy"
+            omarchy_bin = omarchy / "bin"
+            omarchy_bin.mkdir(parents=True)
+            installed_wrapper = Path(root) / "installed/bin/omarchy-agent-usage-claude-cost"
+            installed_wrapper.parent.mkdir(parents=True)
+            installed_wrapper.write_text("#!/usr/bin/env python3\n")
+            packaged = omarchy_bin / "omarchy-agent-usage-claude"
+            packaged.symlink_to(installed_wrapper)
+            saved = omarchy_bin / "agent-usage-plus-base-claude"
+            saved.write_text("#!/usr/bin/env python3\n")
+            with mock.patch.dict(os.environ, {"OMARCHY_PATH": str(omarchy)}, clear=False), \
+                 mock.patch.object(compat, "SYSTEM_COLLECTOR", packaged):
+                os.environ.pop("AGENT_USAGE_PLUS_CLAUDE_BASE_COLLECTOR", None)
+                self.assertEqual(compat.resolve_base(), saved)
+
 
 if __name__ == "__main__":
     unittest.main()

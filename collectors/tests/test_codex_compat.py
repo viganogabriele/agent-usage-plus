@@ -8,9 +8,11 @@ import os
 import select
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "bin/omarchy-agent-usage-codex-compat"
@@ -63,3 +65,38 @@ class CodexRpcTests(unittest.TestCase):
             finally:
                 proc.terminate()
                 proc.wait()
+
+
+class BaseResolutionTests(unittest.TestCase):
+    def test_prefers_packaged_collector_over_stale_saved_backup(self):
+        with tempfile.TemporaryDirectory() as root:
+            omarchy = Path(root) / "omarchy"
+            omarchy_bin = omarchy / "bin"
+            omarchy_bin.mkdir(parents=True)
+            packaged = omarchy_bin / "omarchy-agent-usage-codex"
+            packaged.write_text("#!/usr/bin/env python3\n")
+            home = Path(root) / "home"
+            saved_dir = home / ".local/bin"
+            saved_dir.mkdir(parents=True)
+            saved = saved_dir / "agent-usage-plus-base-codex"
+            saved.write_text("#!/usr/bin/env python3\n")
+            with mock.patch.dict(os.environ, {"OMARCHY_PATH": str(omarchy), "HOME": str(home)}, clear=False):
+                os.environ.pop("AGENT_USAGE_PLUS_CODEX_BASE_COLLECTOR", None)
+                self.assertEqual(compat.resolve_base(), packaged)
+
+    def test_falls_back_to_saved_backup_when_packaged_is_plugin_wrapper(self):
+        with tempfile.TemporaryDirectory() as root:
+            omarchy = Path(root) / "omarchy"
+            omarchy_bin = omarchy / "bin"
+            omarchy_bin.mkdir(parents=True)
+            installed_wrapper = Path(root) / "installed/bin/omarchy-agent-usage-codex-cost"
+            installed_wrapper.parent.mkdir(parents=True)
+            installed_wrapper.write_text("#!/usr/bin/env python3\n")
+            packaged = omarchy_bin / "omarchy-agent-usage-codex"
+            packaged.symlink_to(installed_wrapper)
+            saved = omarchy_bin / "agent-usage-plus-base-codex"
+            saved.write_text("#!/usr/bin/env python3\n")
+            with mock.patch.dict(os.environ, {"OMARCHY_PATH": str(omarchy)}, clear=False), \
+                 mock.patch.object(compat, "SYSTEM_COLLECTOR", packaged):
+                os.environ.pop("AGENT_USAGE_PLUS_CODEX_BASE_COLLECTOR", None)
+                self.assertEqual(compat.resolve_base(), saved)
