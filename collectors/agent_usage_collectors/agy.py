@@ -1,7 +1,8 @@
 """Antigravity (AGY) usage collector.
 
 Combines local session/token stats read from Antigravity conversation SQLite
-databases with quota allowances from `agy -p /usage --output-format json`.
+databases with quota allowances from `agy usage --json` (falling back to
+`agy models` + `agy -p /usage --output-format json`).
 Reads only: never writes to conversation databases.
 """
 
@@ -792,12 +793,26 @@ def _agy_auth_state(agy_bin: str, timeout_seconds: float) -> str:
     return AGY_AUTH_STATE_UNKNOWN
 
 
+def _run_quota_command(record: dict[str, Any], cmd: list[str], timeout_seconds: float) -> tuple[int, bytes] | None:
+    try:
+        return run_bounded_command(cmd, timeout_seconds)
+    except subprocess.TimeoutExpired:
+        endpoint_problem(record, status=STATUS_QUOTA_UNAVAILABLE, help_text="Usage probe timed out", retry=True)
+        return None
+    except OSError:
+        endpoint_problem(record, status=STATUS_QUOTA_UNAVAILABLE, help_text="Could not start agy. Check AGY_CLI_PATH or reinstall agy.")
+        return None
+    except ValueError:
+        endpoint_problem(record, status=STATUS_QUOTA_UNAVAILABLE, help_text="Response payload too large")
+        return None
+
+
 def fetch_quota(
     record: dict[str, Any],
     command_override: list[str] | None = None,
     timeout_seconds: float = 12.0,
 ) -> bool:
-    """Runs `agy -p /usage --output-format json` and updates record with limits or problem status.
+    """Runs `agy usage --json` (falling back to `agy models` + `agy -p /usage`) and updates record.
 
     Returns True if quota information was successfully retrieved, False otherwise.
     """
@@ -807,32 +822,35 @@ def fetch_quota(
 
     try:
         if command_override:
-            cmd = command_override
+            outcome = _run_quota_command(record, command_override, timeout_seconds)
+            if outcome is None:
+                return False
+            returncode, stdout = outcome
         else:
             agy_bin = os.environ.get("AGY_CLI_PATH") or shutil.which("agy")
             if not agy_bin:
                 auth_missing(record, status="Waiting for agy", help_text="agy not found in PATH")
                 return False
-            auth_state = _agy_auth_state(agy_bin, min(timeout_seconds, AGY_AUTH_PROBE_TIMEOUT_SECONDS))
-            if auth_state == AGY_AUTH_STATE_SIGNED_OUT:
-                auth_missing(record, status="Waiting for agy", help_text=AUTH_HELP)
+            # `agy usage --json` fails fast without opening a browser when signed out,
+            # and avoids print/agent mode completely on newer agy CLIs. Only when it
+            # exits non-zero do we run `agy models` to distinguish sign-out from an
+            # older CLI that lacks the `usage` subcommand and needs `-p /usage`.
+            outcome = _run_quota_command(record, [agy_bin, "usage", "--json"], timeout_seconds)
+            if outcome is None:
                 return False
-            if auth_state == AGY_AUTH_STATE_UNKNOWN:
-                endpoint_problem(record, status=STATUS_QUOTA_UNAVAILABLE, help_text="Could not confirm agy sign-in state", retry=True)
-                return False
-            cmd = [agy_bin, "-p", "/usage", "--output-format", "json"]
-
-        try:
-            returncode, stdout = run_bounded_command(cmd, timeout_seconds)
-        except subprocess.TimeoutExpired:
-            endpoint_problem(record, status=STATUS_QUOTA_UNAVAILABLE, help_text="Usage probe timed out", retry=True)
-            return False
-        except OSError:
-            endpoint_problem(record, status=STATUS_QUOTA_UNAVAILABLE, help_text="Could not start agy. Check AGY_CLI_PATH or reinstall agy.")
-            return False
-        except ValueError:
-            endpoint_problem(record, status=STATUS_QUOTA_UNAVAILABLE, help_text="Response payload too large")
-            return False
+            returncode, stdout = outcome
+            if returncode != 0:
+                auth_state = _agy_auth_state(agy_bin, min(timeout_seconds, AGY_AUTH_PROBE_TIMEOUT_SECONDS))
+                if auth_state == AGY_AUTH_STATE_SIGNED_OUT:
+                    auth_missing(record, status="Waiting for agy", help_text=AUTH_HELP)
+                    return False
+                if auth_state == AGY_AUTH_STATE_UNKNOWN:
+                    endpoint_problem(record, status=STATUS_QUOTA_UNAVAILABLE, help_text="Could not confirm agy sign-in state", retry=True)
+                    return False
+                outcome = _run_quota_command(record, [agy_bin, "-p", "/usage", "--output-format", "json"], timeout_seconds)
+                if outcome is None:
+                    return False
+                returncode, stdout = outcome
 
         if returncode != 0:
             endpoint_problem(
@@ -844,7 +862,7 @@ def fetch_quota(
 
         try:
             payload = json.loads(stdout)
-        except (UnicodeDecodeError, ValueError, TypeError):
+        except (UnicodeDecodeError, ValueError, TypeError, RecursionError):
             endpoint_problem(record, status=STATUS_QUOTA_UNAVAILABLE, help_text="agy returned invalid JSON")
             return False
 
