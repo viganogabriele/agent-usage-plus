@@ -105,3 +105,62 @@ test("worstSeverity: collapses several meter severities to the strictest", () =>
   assert.equal(T.worstSeverity(undefined, "warn"), "warn")
   assert.equal(T.worstSeverity("nonsense", null), "ok")
 })
+
+test("providerWorstSeverity: Antigravity ignores auxiliary third-party quotas on the bar", () => {
+  const agy = { providerId: "agy" }
+  const windows = [
+    { title: "Session", percent: 0.06 },
+    { title: "Weekly", percent: 0.65 },
+    { title: "Claude and OpenAI Session", percent: 1.0 },
+    { title: "Claude and OpenAI Weekly", percent: 1.0 }
+  ]
+  assert.deepEqual(
+    Thresholds.barSeverityWindows(agy, windows).map(w => w.title),
+    ["Session", "Weekly"]
+  )
+  assert.equal(Thresholds.providerWorstSeverity(agy, windows), "ok")
+
+  // Google Weekly crossing warn still warns on the bar.
+  assert.equal(
+    Thresholds.providerWorstSeverity(agy, [
+      { title: "Session", percent: 0.06 },
+      { title: "Weekly", percent: 0.82 },
+      { title: "Claude and OpenAI Session", percent: 1.0 }
+    ]),
+    "warn"
+  )
+
+  // Google Session crossing critical still turns critical.
+  assert.equal(
+    Thresholds.providerWorstSeverity(agy, [
+      { title: "Session", percent: 0.95 },
+      { title: "Weekly", percent: 0.4 },
+      { title: "Claude and OpenAI Session", percent: 0.0 }
+    ]),
+    "critical"
+  )
+
+  // Fallback when Antigravity reports only a non-standard window title.
+  assert.equal(
+    Thresholds.providerWorstSeverity(agy, [
+      { title: "Monthly Limit", percent: 0.8 },
+      { title: "Claude and OpenAI Session", percent: 1.0 }
+    ]),
+    "warn"
+  )
+})
+
+test("providerWorstSeverity: other providers still evaluate every limit window and balance", () => {
+  const claude = { providerId: "claude" }
+  assert.equal(
+    Thresholds.providerWorstSeverity(claude, [
+      { title: "Session", percent: 0.01 },
+      { title: "Sonnet Weekly", percent: 0.86 }
+    ]),
+    "warn"
+  )
+
+  const prepaid = { providerId: "openrouter", balance: { funded: 100, remaining: 5 } }
+  assert.equal(Thresholds.providerWorstSeverity(prepaid, []), "critical")
+  assert.equal(Thresholds.providerWorstSeverity(null, [{ title: "Session", percent: 1 }]), "ok")
+})

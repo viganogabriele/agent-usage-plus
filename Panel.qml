@@ -1261,20 +1261,15 @@ Panel {
   }
   function providerSeverity(p) { return root.severityForPercent(providerPercent(p)) }
 
-  // The chip must warn when ANY of the account's meters is hot, not just
-  // the primary window the bar happens to display: a session at 1% can sit
-  // in front of a model-scoped weekly at 86% — exactly the account most
-  // worth warning about. Worst of every limit window plus the credit gauge.
+  // The chip must warn when ANY of the account's bar-relevant meters is hot,
+  // not just the primary window the bar happens to display: a session at 1%
+  // can sit in front of a model-scoped weekly at 86% — exactly the account
+  // most worth warning about. For Antigravity, the bar represents only Google
+  // models ("Session" and "Weekly"), so auxiliary third-party model quotas
+  // do not color the bar chip.
   function providerWorstSeverity(p) {
     if (!p) return "ok"
-    var worst = "ok"
-    var windows = limitWindows(p)
-    for (var i = 0; i < windows.length; i++)
-      worst = Thresholds.worstSeverity(worst, severityForPercent(windows[i].percent))
-    var credit = p.balance || null
-    if (credit && Number(credit.funded) > 0 && Number(credit.remaining) >= 0)
-      worst = Thresholds.worstSeverity(worst, severityForPercent(1 - Number(credit.remaining) / Number(credit.funded)))
-    return worst
+    return Thresholds.providerWorstSeverity(p, limitWindows(p), root.severityThresholds)
   }
   function providerPercentText(p) {
     var pct = providerPercent(p)

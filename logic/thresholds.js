@@ -71,12 +71,46 @@ function worstSeverity(a, b) {
   return SEVERITY_RANK[right] > SEVERITY_RANK[left] ? right : left
 }
 
+// Limit windows that contribute to a provider's bar severity.
+// Antigravity's bar represents only Google models (the primary "Session"
+// and "Weekly" windows); auxiliary third-party model quotas (e.g. Claude
+// and OpenAI) stay in the panel details without coloring the bar.
+function barSeverityWindows(provider, windows) {
+  var list = Array.isArray(windows) ? windows : []
+  var id = provider ? String(provider.brand || provider.providerId || "") : ""
+  if (id !== "agy") return list
+  var primary = list.filter(function(w) {
+    var title = w ? String(w.title || "") : ""
+    return title === "Session" || title === "Weekly"
+  })
+  return primary.length > 0 ? primary : list.slice(0, 1)
+}
+
+// Worst severity across a provider's bar-relevant limit windows and any
+// prepaid credit balance.
+function providerWorstSeverity(provider, windows, thresholds) {
+  if (!provider) return "ok"
+  var worst = "ok"
+  var list = barSeverityWindows(provider, windows)
+  for (var i = 0; i < list.length; i++) {
+    var pct = list[i] ? Number(list[i].percent) : NaN
+    if (isFinite(pct) && pct >= 0)
+      worst = worstSeverity(worst, severityFor(pct * 100, thresholds))
+  }
+  var credit = provider.balance || null
+  if (credit && Number(credit.funded) > 0 && Number(credit.remaining) >= 0)
+    worst = worstSeverity(worst, severityFor((1 - Number(credit.remaining) / Number(credit.funded)) * 100, thresholds))
+  return worst
+}
+
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     DEFAULT_WARN_PCT: DEFAULT_WARN_PCT,
     DEFAULT_CRITICAL_PCT: DEFAULT_CRITICAL_PCT,
     severityFor: severityFor,
     worstSeverity: worstSeverity,
+    barSeverityWindows: barSeverityWindows,
+    providerWorstSeverity: providerWorstSeverity,
     notificationTransition: notificationTransition
   }
 }
