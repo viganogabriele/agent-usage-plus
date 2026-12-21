@@ -313,8 +313,9 @@ Panel {
   }
 
   // Keep the ring's value and color tied to the same current allowance.
+  // It weighs the same windows as the bar (Antigravity: Google models only).
   function chipMeter(p) {
-    var w = p && p.providerId === "agy" ? providerPrimaryWindow(p) : currentBindingWindow(p)
+    var w = fullestCurrentWindow(Thresholds.barSeverityWindows(p, limitWindows(p)))
     var hasWindow = w && !windowIsStale(w)
     var credit = p ? p.balance : null
     if (credit && credit.funded > 0) {
@@ -785,7 +786,10 @@ Panel {
   // leftover reading until the collector runs again, so it only wins when
   // nothing current is left.
   function currentBindingWindow(p) {
-    var windows = limitWindows(p)
+    return fullestCurrentWindow(limitWindows(p))
+  }
+
+  function fullestCurrentWindow(windows) {
     var best = null
     var stale = null
     for (var i = 0; i < windows.length; i++) {
