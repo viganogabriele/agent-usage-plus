@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Fixed
+
+- The Antigravity ring in the provider switcher now follows the fullest Google
+  model quota instead of the Session alone, so a nearly exhausted Weekly turns
+  it red like the bar.
+
 ## [2.5.0] - 2026-11-30
 
 ### Added
